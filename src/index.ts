@@ -5,6 +5,7 @@ import { GeminiBrain } from "./brain/gemini.js";
 import { Dodo } from "./bot.js";
 import { GoogleCalendar, loadServiceAccount } from "./calendar.js";
 import { startConnector } from "./connector.js";
+import { OAuth } from "./oauth.js";
 import { backupDatabase } from "./backup.js";
 import { explainStartupError } from "./startup.js";
 import { localClock } from "./time.js";
@@ -17,8 +18,10 @@ const bot = new Dodo(config, store, brain, calendar);
 
 if (calendar) console.log(`Google Calendar on. People share their calendar with ${calendar.robotEmail}.`);
 if (config.connector) {
-  startConnector(bot, config.connector);
-  console.log(`Connector listening on 127.0.0.1:${config.connector.port}`);
+  const oauth = config.connector.publicUrl ? new OAuth(store) : null;
+  bot.useConnector(oauth, config.connector.publicUrl);
+  startConnector(bot, config.connector, oauth);
+  console.log(`Connector listening on 127.0.0.1:${config.connector.port}${oauth ? `, sign-in at ${config.connector.publicUrl}/mcp` : ""}`);
 }
 
 // Nightly database copy: checked every hour, made once per local day.

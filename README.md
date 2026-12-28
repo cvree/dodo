@@ -20,7 +20,7 @@ Post anything (a thought, an Instagram reel, a YouTube link, a quote, a gift ide
 - **makes you a morning paper**: Dodo Daily (`/printout edition style: Dodo Daily`) is a four-page paper built from your goals, saved words, plans and interests: a planner, a news page, a story with a word hunt, and a page of games with the answers under the fold. See [docs/dodo-daily.md](docs/dodo-daily.md)
 - **does what you say**: "print my paper", "what did I eat yesterday", "turn on screen time" in a DM run the feature; `/dodo` shows every feature as a button, and 14 commands cover the rest
 - **explains itself**: a #welcome-to-dodo guide with a living FAQ, `/guide`, a walkthrough that sets up each feature with you as you go, `/guide question:` in plain words, and dates and times on everything it saves
-- **works from the Gemini app**: "what did I save about retinol?" or "save this chat to my Discord"
+- **works from ChatGPT, Claude and Gemini**: "what did I save about retinol?", "print my paper", "post this in #trip-ideas". Sign-in is one tap in your Discord DMs. Their coding agents (Claude Code, Codex, Jules) can change Dodo itself through a pull request. See [docs/ai-apps.md](docs/ai-apps.md)
 
 Built for a small household server (you, your partner, a couple of friends), with real privacy between members.
 
@@ -35,7 +35,7 @@ Built for a small household server (you, your partner, a couple of friends), wit
 - "skin 6/10" → 📈, and a trend chart lands in the Sunday review.
 - 8:00 → "☀️ Morning, Sam": 💧 Water · 🏃 Workout · 🛡️ Focus. Tap what you did. Sunday's recap: "✅ Solid: 💧 Hydration (7/7)".
 - "Mom's birthday is March 3" → a ping on Feb 24 with the gift ideas you saved for her.
-- In the Gemini app: "save a summary of this chat to my Discord" → it shows up in #inbox, already sorted.
+- In ChatGPT, Claude or Gemini: "save a summary of this chat to my Discord" → it shows up in #inbox, already sorted.
 
 ## Privacy
 Each channel is **full** (read by the AI), **save-only** (kept and searchable, never sent to the AI), or **off** (ignored). Answers never show anyone something they can't already open.

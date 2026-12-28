@@ -82,7 +82,9 @@ import { printPdf, type PrintExtras, type PrintInput } from "./print.js";
 import { fetchWorld, type WorldFeed } from "./news.js";
 import { dailyPuzzles, makeSudoku } from "./puzzles.js";
 import { eventLines, type GoogleCalendar } from "./calendar.js";
-import type { ConnectorBackend } from "./connector.js";
+import type { Caller, ConnectorBackend } from "./connector.js";
+import type { OAuth, PendingRequest } from "./oauth.js";
+import { captureCommand, type Captured } from "./capture.js";
 import { GameLog, gameSummary, playingFrom, sessionLines, duration } from "./games.js";
 import { isDisallowedIntents } from "./startup.js";
 import { Routines, type FeatureDM } from "./routines.js";
@@ -998,6 +1000,7 @@ export class Dodo implements ConnectorBackend {
         if (!i.replied && !i.deferred) await i.reply({ content: this.friendlyError(err), ephemeral: true }).catch(() => {});
       });
     }
+    if (i.isButton() && i.customId.startsWith("oa:")) return this.onConnectorButton(i);
     if (i.isButton() && i.customId.startsWith("tour:")) return this.onTourButton(i);
     if (i.isStringSelectMenu() && i.customId.startsWith("pk:")) return this.onPickMenu(i);
     if (i.isButton() && !i.guild) {
@@ -1281,8 +1284,10 @@ export class Dodo implements ConnectorBackend {
       }
       case "status": {
         const s = this.store.stats(guild.id);
+        const apps = this.connectorStatusPart(i.user.id);
         await i.reply({
-          content: `📦 ${s.messages} messages saved · 🗂️ ${s.entries} filed · 🔗 ${s.links} links summarized · ⏰ ${s.reminders} reminders\n🔋 AI requests left today: ${this.brain.remaining("fast")} quick, ${this.brain.remaining("smart")} deep\n${versionLines(readVersion(), readDeployStatus()).join("\n")}\n\n**Setup**\n${renderChecklist(this.setupChecks(guild, i.user.id))}`.slice(0, 1990),
+          components: apps.rows,
+          content: `📦 ${s.messages} messages saved · 🗂️ ${s.entries} filed · 🔗 ${s.links} links summarized · ⏰ ${s.reminders} reminders\n🔋 AI requests left today: ${this.brain.remaining("fast")} quick, ${this.brain.remaining("smart")} deep\n${versionLines(readVersion(), readDeployStatus()).join("\n")}\n\n**Setup**\n${renderChecklist(this.setupChecks(guild, i.user.id))}${apps.text}`.slice(0, 1990),
           ephemeral: true,
         });
         return;
@@ -3421,9 +3426,24 @@ export class Dodo implements ConnectorBackend {
     return new AttachmentBuilder(png, { name: "trends.png" });
   }
 
-  // ───────────────────────── connector (Gemini app / Claude) ─────────────────────────
+  // ───────────────────────── connector (ChatGPT / Claude / Gemini app) ─────────────────────────
 
-  private ownerContext(ownerId: string) {
+  private oauth: OAuth | null = null;
+  private connectorUrl: string | null = null;
+
+  /** Called at startup when the connector is on: sign-in approvals and the /status list need it. */
+  useConnector(oauth: OAuth | null, publicUrl: string | null): void {
+    this.oauth = oauth;
+    this.connectorUrl = publicUrl;
+  }
+
+  /** Whose Dodo the connector is: the person set in .env, or else the server's owner. */
+  private connectorOwner(ownerId = this.config.connector?.ownerId ?? ""): string {
+    return ownerId || this.client.guilds.cache.first()?.ownerId || "";
+  }
+
+  private ownerContext(id: string) {
+    const ownerId = this.connectorOwner(id);
     const guild = this.client.guilds.cache.find((g) => g.members.cache.has(ownerId));
     const member = guild?.members.cache.get(ownerId);
     if (!guild || !member) throw new Error("The connector owner isn't in any server with the bot.");
@@ -3432,11 +3452,35 @@ export class Dodo implements ConnectorBackend {
     return { guild, member, channels };
   }
 
-  async connectorSearch(ownerId: string, query: string): Promise<string> {
-    const { guild, channels } = this.ownerContext(ownerId);
+  /** What each connected app did, newest first (last 40), for /status and dodo_status. */
+  private connectorLog(c: Caller, action: string): void {
+    const prev = JSON.parse(this.store.getState("connector:log") ?? "[]") as { at: number; via: string; action: string }[];
+    prev.unshift({ at: Date.now(), via: c.via, action: action.slice(0, 160) });
+    this.store.setState("connector:log", JSON.stringify(prev.slice(0, 40)));
+  }
+
+  private connectorActivity(n: number, forDiscord = true): string[] {
+    const rows = JSON.parse(this.store.getState("connector:log") ?? "[]") as { at: number; via: string; action: string }[];
+    return rows.slice(0, n).map((r) => (forDiscord ? `• ${discordTime(r.at, "R")} **${r.via}**: ${r.action}` : `- ${new Date(r.at).toISOString()} ${r.via}: ${r.action}`));
+  }
+
+  /** A channel the owner can open (and that isn't save-only), by name, #name, <#id> or id. */
+  private ownerChannel(ownerId: string, ref: string) {
+    const { guild, member, channels } = this.ownerContext(ownerId);
+    const want = ref.trim().replace(/^<#(\d+)>$/, "$1").replace(/^#/, "").toLowerCase();
+    const id =
+      channels.find((cid) => cid === want) ??
+      channels.find((cid) => this.channelName(cid).toLowerCase() === want) ??
+      channels.find((cid) => this.channelName(cid).toLowerCase().endsWith(`› ${want}`));
+    const ch = id ? this.client.channels.cache.get(id) : null;
+    return { guild, member, ch: ch && ch.isTextBased() && "guild" in ch ? ch : null };
+  }
+
+  async connectorSearch(c: Caller, query: string): Promise<string> {
+    const { guild, channels } = this.ownerContext(c.ownerId);
     const hits = this.store.search(searchQuery(query) || query, channels, 15);
     if (!hits.length) return "Nothing saved matches that.";
-    const names = new Map(this.store.channels(guild.id).map((c) => [c.id, c.name]));
+    const names = new Map(this.store.channels(guild.id).map((ch) => [ch.id, ch.name]));
     return hits
       .map((h) => {
         const date = new Date(h.created_at).toISOString().slice(0, 10);
@@ -3446,8 +3490,8 @@ export class Dodo implements ConnectorBackend {
       .join("\n");
   }
 
-  async connectorRecent(ownerId: string, collectionKey: string | null, days: number): Promise<string> {
-    const { guild, channels } = this.ownerContext(ownerId);
+  async connectorRecent(c: Caller, collectionKey: string | null, days: number): Promise<string> {
+    const { guild, channels } = this.ownerContext(c.ownerId);
     const allowed = new Set(channels);
     const entries = this.store.entriesSince(guild.id, Date.now() - days * DAY).filter((e) => allowed.has(e.channel_id) && (!collectionKey || e.collection === collectionKey));
     if (!entries.length) return "Nothing saved in that window.";
@@ -3457,43 +3501,255 @@ export class Dodo implements ConnectorBackend {
       .join("\n");
   }
 
-  async connectorReminders(ownerId: string): Promise<string> {
-    const { guild, channels } = this.ownerContext(ownerId);
+  async connectorReminders(c: Caller): Promise<string> {
+    const { guild, channels } = this.ownerContext(c.ownerId);
     const allowed = new Set(channels);
     const rs = this.store.upcomingReminders(guild.id, Date.now() + 30 * DAY).filter((r) => allowed.has(r.channel_id));
-    const cal = await this.calendarText(guild.id, [ownerId], 14);
+    const cal = await this.calendarText(guild.id, [this.connectorOwner(c.ownerId)], 14);
     const lines = rs.map((r) => `- ${new Date(r.due_at).toISOString()} ${r.text}${r.repeat ? ` (${r.repeat})` : ""}`).join("\n");
     return `Reminders:\n${lines || "(none)"}\n\nCalendar, next 2 weeks:\n${cal || "(not connected)"}`;
   }
 
-  async connectorSave(ownerId: string, title: string, content: string, channelName: string | null): Promise<string> {
-    const { guild, channels } = this.ownerContext(ownerId);
-    const pick = (name: string) => this.store.channels(guild.id).find((c) => c.name === name.replace(/^#/, "") && channels.includes(c.id));
+  /** Post as Dodo and file it like the owner wrote it (the bot ignores its own messages otherwise). */
+  private async postAndFile(c: Caller, ch: { id: string; send: (o: any) => Promise<Message> }, guild: Guild, body: string, saveText: string): Promise<Message> {
+    const sent = await ch.send({ content: `${body}\n-# via ${c.via}`.slice(0, 2000), allowedMentions: { parse: [] } });
+    const member = guild.members.cache.get(this.connectorOwner(c.ownerId))!;
+    this.store.saveMessage({
+      id: sent.id, guild_id: guild.id, channel_id: ch.id, author_id: this.connectorOwner(c.ownerId), author_name: member.displayName,
+      content: saveText, attachments: "[]", created_at: sent.createdTimestamp, reply_to: null,
+    });
+    this.enqueue(sent.id);
+    return sent;
+  }
+
+  async connectorSave(c: Caller, title: string, content: string, channelName: string | null): Promise<string> {
+    const { guild, channels } = this.ownerContext(c.ownerId);
+    const pick = (name: string) => this.store.channels(guild.id).find((ch) => ch.name === name.replace(/^#/, "") && channels.includes(ch.id));
     const target = (channelName && pick(channelName)) || pick("inbox") || pick("general");
     const ch = target ? this.client.channels.cache.get(target.id) : null;
     if (!target || !ch?.isSendable()) return "I couldn't find a channel to post in. Try naming one, like inbox.";
-    const body = `📝 **${title}**\n${content}`.slice(0, 1990);
-    const sent = await ch.send({ content: `${body}\n_— saved from your AI chat_`, allowedMentions: { parse: [] } });
-    // The bot ignores its own messages, so file this one directly, credited to the owner.
-    const member = guild.members.cache.get(ownerId)!;
-    this.store.saveMessage({
-      id: sent.id, guild_id: guild.id, channel_id: ch.id, author_id: ownerId, author_name: member.displayName,
-      content: `${title}\n${content}`, attachments: "[]", created_at: sent.createdTimestamp, reply_to: null,
-    });
-    this.enqueue(sent.id);
+    const sent = await this.postAndFile(c, ch as any, guild, `📝 **${title}**\n${content}`.slice(0, 1900), `${title}\n${content}`);
+    this.connectorLog(c, `saved “${title}” to #${target.name}`);
     return `Saved to #${target.name}: ${sent.url}`;
   }
 
-  async connectorRemind(ownerId: string, text: string, whenIso: string, repeat: string | null): Promise<string> {
-    const { guild } = this.ownerContext(ownerId);
+  async connectorRemind(c: Caller, text: string, whenIso: string, repeat: string | null): Promise<string> {
+    const { guild } = this.ownerContext(c.ownerId);
     const at = Date.parse(whenIso);
     if (Number.isNaN(at) || at < Date.now() - 60_000) return "That time is in the past or unreadable. Use ISO 8601 with a time zone offset.";
-    const rem = this.store.channels(guild.id).find((c) => c.name === "reminders");
-    const channelId = rem?.id ?? this.store.channels(guild.id).find((c) => c.name === "inbox")?.id ?? guild.systemChannelId;
+    const rem = this.store.channels(guild.id).find((ch) => ch.name === "reminders");
+    const channelId = rem?.id ?? this.store.channels(guild.id).find((ch) => ch.name === "inbox")?.id ?? guild.systemChannelId;
     if (!channelId) return "No channel to remind you in.";
     const ok = ["daily", "weekdays", "weekly", "monthly"].includes(repeat ?? "") ? repeat : null;
-    this.store.addReminder({ guild_id: guild.id, user_id: ownerId, channel_id: channelId, text, due_at: at, repeat: ok, source_message_id: null });
+    this.store.addReminder({ guild_id: guild.id, user_id: this.connectorOwner(c.ownerId), channel_id: channelId, text, due_at: at, repeat: ok, source_message_id: null });
+    this.connectorLog(c, `set a reminder: “${text}”`);
     return `Reminder set for ${new Date(at).toISOString()}${ok ? `, repeating ${ok}` : ""}.`;
+  }
+
+  async connectorAsk(c: Caller, question: string): Promise<string> {
+    const { guild, member } = this.ownerContext(c.ownerId);
+    // Only the owner sees an AI app's chat, so the answer is the private kind, like a DM.
+    const result = await this.answerFor(guild, member, question, null);
+    return result.privateLinks.length ? `${result.text}\n\nMore matches:\n${result.privateLinks.join("\n")}` : result.text;
+  }
+
+  async connectorRun(c: Caller, request: string): Promise<string> {
+    const { guild, member } = this.ownerContext(c.ownerId);
+    const call = await this.intentFor(guild, request);
+    if (!call) return `Dodo didn't recognize that as something it can do. Call dodo_commands to see what it can do, or ask_dodo if it's a question.`;
+    if (!this.helpHasAnswer(guild, call)) return this.connectorAsk(c, request);
+    const legacy = legacyName({ ...call, hasQuestion: Boolean(call.options?.question) });
+    const need = permissionFor(legacy);
+    if (need && !member.permissions.has(PermissionFlagsBits[need])) return `That needs the ${need} permission in Discord, which you don't have.`;
+    const dm = await member.createDM().catch(() => null);
+    const out: Captured = { texts: [], rich: [] };
+    try {
+      await this.runCommand(captureCommand(guild, member, legacy, optionsFor(call, guild), dm, out));
+    } catch (err) {
+      if (err instanceof NeedsTap) {
+        await dm?.send({ content: `${c.via} asked me to run \`${describeCall(call)}\`. It needs a form, so tap to open it:` }).catch(() => {});
+        if (dm) await this.offerTapIn(dm, this.connectorOwner(c.ownerId), guild, call);
+        this.connectorLog(c, `asked for ${describeCall(call)} (sent you a button)`);
+        return `That one opens a form in Discord, so I sent the user a DM with a button to finish it there.`;
+      }
+      throw err;
+    }
+    // Buttons, charts and files only work in Discord: send those replies to the owner's DMs.
+    let forwarded = 0;
+    for (const o of out.rich) {
+      if (!dm || typeof o === "string") continue;
+      const { ephemeral: _e, flags: _f, fetchReply: _r, withResponse: _w, ...rest } = o as Record<string, unknown>;
+      if (await dm.send({ allowedMentions: { parse: [] }, ...rest } as any).catch(() => null)) forwarded++;
+    }
+    this.connectorLog(c, `ran ${describeCall(call)}`);
+    const said = out.texts.join("\n\n").trim() || "Done.";
+    return `Ran ${describeCall(call)}.\n\n${said}${forwarded ? "\n\n(Sent to the user's Discord DMs too, with its buttons and files.)" : ""}`.slice(0, 12_000);
+  }
+
+  /** The "Do it" button, in a given channel (the owner's DMs) instead of as a reply. */
+  private async offerTapIn(ch: { id: string; send: (o: any) => Promise<Message> }, userId: string, guild: Guild, call: CommandCall): Promise<void> {
+    const key = `cn${Date.now().toString(36)}`;
+    this.store.setState(`dd-run:${key}`, JSON.stringify({ user: userId, guild: guild.id, call }));
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`dd:run:${key}`).setLabel("Do it").setEmoji("▶️").setStyle(ButtonStyle.Primary));
+    await ch.send({ components: [row] }).catch(() => {});
+  }
+
+  async connectorCommands(_c: Caller): Promise<string> {
+    const lines: string[] = [
+      "Dodo works from plain words (DM it, #ask, @Dodo, /dodo say:), buttons (/dodo), and these slash commands.",
+      "Use run_dodo with the plain words; slash commands are listed so you know what exists and what options mean.",
+      "",
+    ];
+    const opt = (o: any) => `${o.name}${o.required ? "" : "?"}${o.choices?.length ? ` (${o.choices.map((ch: any) => ch.value).join("|")})` : ""}`;
+    for (const cmd of commandData.map((d: any) => (typeof d.toJSON === "function" ? d.toJSON() : d))) {
+      lines.push(`/${cmd.name}: ${cmd.description}`);
+      for (const o of cmd.options ?? []) {
+        if (o.type === 1) lines.push(`  /${cmd.name} ${o.name}: ${o.description}${o.options?.length ? ` [${o.options.map(opt).join(", ")}]` : ""}`);
+        else if (o.type === 2) for (const sub of o.options ?? []) lines.push(`  /${cmd.name} ${o.name} ${sub.name}: ${sub.description}${sub.options?.length ? ` [${sub.options.map(opt).join(", ")}]` : ""}`);
+        else lines.push(`  option ${opt(o)}: ${o.description}`);
+      }
+    }
+    lines.push("", "Everyday buttons on /dodo:", ...PANEL.map((p) => `- ${p.emoji} ${p.label}: ${describeCall(p.call)}${p.admin ? " (admins)" : ""}`));
+    lines.push("", "Plain-words examples: " + PANEL_TEXT.split("\n").pop()!.replace(/^>\s*/, ""));
+    lines.push("Words that delete things never run from plain words; the user must use the slash command in Discord.");
+    return lines.join("\n");
+  }
+
+  async connectorStatus(c: Caller): Promise<string> {
+    const { guild } = this.ownerContext(c.ownerId);
+    const s = this.store.stats(guild.id);
+    const apps = this.oauth?.grants() ?? [];
+    return [
+      `${s.messages} messages saved, ${s.entries} filed, ${s.links} links summarized, ${s.reminders} reminders.`,
+      `AI requests left today: ${this.brain.remaining("fast")} quick, ${this.brain.remaining("smart")} deep.`,
+      ...versionLines(readVersion(), readDeployStatus()),
+      "",
+      "Setup:",
+      renderChecklist(this.setupChecks(guild, this.connectorOwner(c.ownerId))),
+      "",
+      `Connected AI apps: ${apps.map((a) => a.client_name).join(", ") || "none"}`,
+      ...this.connectorActivity(8, false),
+    ].join("\n");
+  }
+
+  async connectorChannels(c: Caller): Promise<string> {
+    const { guild, channels } = this.ownerContext(c.ownerId);
+    const stored = new Map(this.store.channels(guild.id).map((ch) => [ch.id, ch]));
+    const byCat = new Map<string, string[]>();
+    for (const id of channels) {
+      const ch = guild.channels.cache.get(id);
+      if (!ch || ch.isThread()) continue;
+      const cat = ch.parent?.name ?? "(no category)";
+      const st = stored.get(id);
+      const topic = "topic" in ch && ch.topic ? ` — ${ch.topic.slice(0, 80)}` : "";
+      byCat.set(cat, [...(byCat.get(cat) ?? []), `  #${ch.name}${st?.collection ? ` [${st.collection}]` : ""}${topic}`]);
+    }
+    return [...byCat].map(([cat, rows]) => `${cat}\n${rows.join("\n")}`).join("\n") || "No channels I can show.";
+  }
+
+  async connectorRead(c: Caller, channel: string, limit: number): Promise<string> {
+    const { guild, ch } = this.ownerChannel(c.ownerId, channel);
+    if (!ch || !("messages" in ch)) return `I can't find a channel called “${channel}” that you can see. Call list_channels for the names.`;
+    const msgs = await ch.messages.fetch({ limit: Math.min(50, Math.max(1, limit)) });
+    const rows = [...msgs.values()].reverse().map((m) => {
+      const when = new Date(m.createdTimestamp).toISOString().slice(0, 16).replace("T", " ");
+      const files = m.attachments.size ? ` [${m.attachments.size} attachment(s)]` : "";
+      return `- ${when} ${m.member?.displayName ?? m.author.username}: ${m.content.slice(0, 500)}${files} ${jumpLink(guild.id, ch.id, m.id)}`;
+    });
+    return rows.join("\n") || "That channel is empty.";
+  }
+
+  async connectorPost(c: Caller, channel: string, text: string): Promise<string> {
+    const { guild, member, ch } = this.ownerChannel(c.ownerId, channel);
+    if (!ch || !ch.isSendable()) return `I can't find a channel called “${channel}” that you can post in. Call list_channels for the names.`;
+    if (!ch.permissionsFor(member)?.has(PermissionFlagsBits.SendMessages)) return `You can't post in #${this.channelName(ch.id)}.`;
+    const sent = await this.postAndFile(c, ch as any, guild, text.slice(0, 1900), text);
+    this.connectorLog(c, `posted in #${this.channelName(ch.id)}`);
+    return `Posted: ${sent.url}`;
+  }
+
+  async connectorCreateChannel(c: Caller, name: string, category: string | null, topic: string | null, isPrivate: boolean): Promise<string> {
+    const { guild, member } = this.ownerContext(c.ownerId);
+    if (!member.permissions.has(PermissionFlagsBits.ManageChannels)) return "You need the Manage Channels permission for that.";
+    const clean = name.toLowerCase().replace(/^#/, "").replace(/[^\p{L}\p{N}\p{Emoji_Presentation}_-]+/gu, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 90);
+    if (!clean) return "That channel name is empty after cleaning it up.";
+    const existing = guild.channels.cache.find((ch) => ch.name === clean && !ch.isThread());
+    if (existing) return `#${clean} already exists: https://discord.com/channels/${guild.id}/${existing.id}`;
+    const parent = category ? guild.channels.cache.find((ch) => ch.type === ChannelType.GuildCategory && ch.name.toLowerCase() === category.toLowerCase().trim()) : null;
+    if (category && !parent) return `There's no category called “${category}”. Leave it out or call list_channels for the names.`;
+    const me = guild.members.me!;
+    const made = await guild.channels.create({
+      name: clean,
+      type: ChannelType.GuildText,
+      parent: parent?.id,
+      topic: topic ?? undefined,
+      reason: `Made by ${c.via} for ${member.displayName}, through Dodo`,
+      permissionOverwrites: isPrivate
+        ? [
+            { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+            { id: member.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
+            { id: me.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] },
+          ]
+        : parent && "permissionOverwrites" in parent
+          ? parent.permissionOverwrites.cache.map((o) => ({ id: o.id, allow: o.allow, deny: o.deny, type: o.type }))
+          : undefined,
+    });
+    this.connectorLog(c, `made #${clean}${isPrivate ? " (private)" : ""}`);
+    return `Made #${clean}: https://discord.com/channels/${guild.id}/${made.id}. Dodo will start filing what's posted there.`;
+  }
+
+  async connectorDm(c: Caller, text: string): Promise<string> {
+    const { member } = this.ownerContext(c.ownerId);
+    const sent = await member.send({ content: `${text}\n-# via ${c.via}`.slice(0, 2000), allowedMentions: { parse: [] } }).catch(() => null);
+    if (!sent) return "Discord wouldn't let me DM the user (their DMs may be closed).";
+    this.connectorLog(c, "sent you a DM");
+    return "Sent to the user's Discord DMs.";
+  }
+
+  async connectorApproval(ownerId: string, req: PendingRequest): Promise<void> {
+    const user = await this.client.users.fetch(this.connectorOwner(ownerId)).catch(() => null);
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(`oa:y:${req.id}`).setLabel(`Allow ${req.client_name}`).setEmoji("✅").setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`oa:n:${req.id}`).setLabel("Deny").setStyle(ButtonStyle.Secondary),
+    );
+    await user
+      ?.send({
+        content: [
+          `🔌 **${req.client_name} wants to connect to Dodo.** Code: **${req.match}**`,
+          `Only tap Allow if you just started this and the sign-in page shows **${req.match}**.`,
+          `Once allowed, ${req.client_name} can search what you've saved, run Dodo features, and read and post in channels you can see (never save-only ones). Disconnect any time in \`/status\`.`,
+        ].join("\n"),
+        components: [row],
+      })
+      .catch((err) => log("connector approval DM failed", err));
+  }
+
+  /** Allow / Deny on a sign-in DM, and Disconnect in /status. Only the connector's owner can tap them. */
+  private async onConnectorButton(i: ButtonInteraction): Promise<void> {
+    const [, act, id] = i.customId.split(":");
+    if (!this.oauth || !this.connectorUrl || i.user.id !== this.connectorOwner()) {
+      return void i.reply({ content: "Only Dodo's owner can do that.", ephemeral: true });
+    }
+    if (act === "x") {
+      const g = this.oauth.disconnect(id!);
+      return void i.reply({ content: g ? `🔌 Disconnected **${g.client_name}**. It can't reach Dodo any more; add it again in the app to reconnect.` : "Already disconnected.", ephemeral: true });
+    }
+    const r = this.oauth.decide(id!, act === "y", this.connectorUrl);
+    const done = !r ? "⌛ That sign-in ran out. Start it again from the app." : r.status === "approved" ? `✅ **${r.client_name}** is connected. Go back to it; it'll finish by itself.` : `🚫 Not allowed. ${r.client_name} wasn't let in.`;
+    await i.update({ content: done, components: [] }).catch(() => i.reply({ content: done, ephemeral: true }));
+  }
+
+  /** The "Connected AI apps" part of /status, with a Disconnect button for each. */
+  private connectorStatusPart(userId: string): { text: string; rows: ActionRowBuilder<ButtonBuilder>[] } {
+    if (!this.oauth || userId !== this.connectorOwner()) return { text: "", rows: [] };
+    const apps = this.oauth.grants();
+    const text = [
+      "\n\n**Connected AI apps**",
+      apps.length ? apps.map((a) => `• ${a.client_name}, last used ${discordTime(a.last_used, "R")}`).join("\n") : `None yet. Add \`${this.connectorUrl}/mcp\` in ChatGPT, Claude or Gemini.`,
+      ...this.connectorActivity(5),
+    ].join("\n");
+    const btns = apps.slice(0, 5).map((a) => new ButtonBuilder().setCustomId(`oa:x:${a.id}`).setLabel(`Disconnect ${a.client_name}`.slice(0, 80)).setStyle(ButtonStyle.Danger));
+    return { text, rows: btns.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(btns)] : [] };
   }
 
   // ───────────────────────── small helpers ─────────────────────────
