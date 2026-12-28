@@ -257,7 +257,7 @@ export const commandData = [
     .addSubcommand((s) => s.setName("list").setDescription("Everyone's birthdays, soonest first")),
   new SlashCommandBuilder()
     .setName("calendar")
-    .setDescription("Connect your Google Calendar")
+    .setDescription("Your week: a live Monday-Sunday calendar channel, plus Google Calendar")
     .addSubcommand((s) =>
       s
         .setName("connect")
@@ -265,7 +265,13 @@ export const commandData = [
         .addStringOption((o) => o.setName("calendar_id").setDescription("Usually your Gmail address").setRequired(true)),
     )
     .addSubcommand((s) => s.setName("disconnect").setDescription("Stop reading or adding to your calendar"))
-    .addSubcommand((s) => s.setName("week").setDescription("Show your next 7 days")),
+    .addSubcommand((s) => s.setName("week").setDescription("Your week, Monday to Sunday: plans, reminders, birthdays, check-ins (only you see it)"))
+    .addSubcommand((s) =>
+      s
+        .setName("board")
+        .setDescription("The live week channel: a Monday-Sunday calendar that updates by itself")
+        .addChannelOption((o) => o.setName("channel").setDescription("Use this channel instead of #this-week").addChannelTypes(ChannelType.GuildText)),
+    ),
   new SlashCommandBuilder()
     .setName("server")
     .setDescription("Shape the server: organize, tidy, build, channel modes, welcome and roles")

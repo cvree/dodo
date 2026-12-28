@@ -33,7 +33,7 @@ const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The hour on Sundays when the weekly tidy runs. Evening, so the week starts in the same shape. */
-const TIDY_HOUR = 18;
+export const TIDY_HOUR = 18;
 
 export interface StewardHooks {
   timezone: string;
@@ -122,7 +122,7 @@ export class Steward {
     const totals = this.store.messageCountsSince(guild.id, 0);
     const trackers = this.hooks.routines.trackerHomes(guild);
     const protect = new Set<string>(trackers.map((t) => t.channelId));
-    const keepNames = new Set([...HQ_CHANNELS, GUIDE_CHANNEL, "screen-time", "daily-printout"]);
+    const keepNames = new Set([...HQ_CHANNELS, GUIDE_CHANNEL, "screen-time", "daily-printout", "this-week"]);
     for (const c of channels) {
       if (c.pinned || c.privateTo || keepNames.has(c.name) || c.name.startsWith("daily-printout")) protect.add(c.id);
     }

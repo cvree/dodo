@@ -59,6 +59,7 @@ export const CHANGEABLE = new Set([
   "/recap channel",
   "/birthdays add",
   "/calendar connect",
+  "/calendar board",
   "/server tidy settings",
   "/server tidy pin",
   "/server tidy unpin",
@@ -288,8 +289,8 @@ export const FEATURES: Feature[] = [
     key: "calendar",
     name: "Google Calendar",
     emoji: "📆",
-    commands: ["/calendar connect", "/calendar week", "/calendar disconnect"],
-    what: "Reads your next events and can add things you mention to your calendar.",
+    commands: ["/calendar connect", "/calendar week", "/calendar board", "/calendar disconnect"],
+    what: "Reads your next events and can add things you mention to your calendar. /calendar board keeps a live Monday-Sunday board in #this-week with your plans, reminders, events, birthdays and habits; type \"dentist thu 3pm\" there to add one.",
     reads: "Your Google Calendar",
     feeds: ["paper", "timeline", "answers"],
     say: ["what's on my calendar"],
@@ -536,6 +537,8 @@ export function changeWords(call: CommandCall, channelName: (id: string) => stri
       ].filter(Boolean);
       return `Server tidy: ${bits.join(", ") || "show the settings"}`;
     }
+    case "/calendar board":
+      return o.channel ? `Keep your live week board in ${channelName(String(o.channel))}` : "Make (or refresh) your live week board in #this-week";
     case "/server mode":
       return `Set ${channelName(String(o.channel ?? "this channel"))} to **${o.mode}**`;
     default:
