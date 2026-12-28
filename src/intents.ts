@@ -440,4 +440,6 @@ export const PANEL_TEXT = [
   "**🦤 Dodo**: tap anything below.",
   "Or just tell me in plain words, in a DM, in #ask, by @-ing me, or with `/dodo say:`:",
   "> print my paper · what did I eat yesterday · turn on screen time · log weight 178.6 at 7am · my game time this week · how was my week",
+  "Ask anything, too:",
+  "> everything related to my skin routine · how do my check-ins get into the paper? · send my paper in the morning and ask weight at 8am",
 ].join("\n");
