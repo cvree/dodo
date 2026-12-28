@@ -259,6 +259,12 @@ CREATE TABLE IF NOT EXISTS search_ids (
 export class Store {
   readonly db: DatabaseSync;
   private txDepth = 0;
+  /** Called after something with a day changes (reminders, birthdays, habits, calendars), so the week board can repaint. */
+  onDayChange: ((guildId: string) => void) | null = null;
+
+  private dayChanged(guildId: string | null | undefined): void {
+    if (guildId) this.onDayChange?.(guildId);
+  }
 
   constructor(path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -588,6 +594,7 @@ export class Store {
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(r.guild_id, r.user_id, r.channel_id, r.text, r.due_at, r.repeat, r.source_message_id);
+    this.dayChanged(r.guild_id);
     return Number(result.lastInsertRowid);
   }
 
@@ -618,10 +625,12 @@ export class Store {
 
   rescheduleReminder(id: number, dueAt: number): void {
     this.db.prepare("UPDATE reminders SET due_at = ?, status = 'pending' WHERE id = ?").run(dueAt, id);
+    this.dayChanged(this.reminder(id)?.guild_id);
   }
 
   finishReminder(id: number): void {
     this.db.prepare("UPDATE reminders SET status = 'done' WHERE id = ?").run(id);
+    this.dayChanged(this.reminder(id)?.guild_id);
   }
 
   // ---------- living lists ----------
@@ -784,6 +793,7 @@ export class Store {
   setCalendar(guildId: string, userId: string, userName: string, calendarId: string | null): void {
     if (calendarId === null) {
       this.db.prepare("DELETE FROM calendars WHERE guild_id = ? AND user_id = ?").run(guildId, userId);
+      this.dayChanged(guildId);
       return;
     }
     this.db
@@ -792,6 +802,7 @@ export class Store {
          ON CONFLICT(guild_id, user_id) DO UPDATE SET user_name = excluded.user_name, calendar_id = excluded.calendar_id`,
       )
       .run(guildId, userId, userName, calendarId);
+    this.dayChanged(guildId);
   }
 
   calendarFor(guildId: string, userId: string): string | null {
@@ -871,10 +882,12 @@ export class Store {
          ON CONFLICT(guild_id, user_id, system_id, day) DO UPDATE SET result = excluded.result, at = excluded.at`,
       )
       .run(guildId, userId, systemId, day, result, Date.now());
+    this.dayChanged(guildId);
   }
 
   unlogSystem(guildId: string, userId: string, systemId: string, day: string): void {
     this.db.prepare("DELETE FROM life_log WHERE guild_id = ? AND user_id = ? AND system_id = ? AND day = ?").run(guildId, userId, systemId, day);
+    this.dayChanged(guildId);
   }
 
   lifeLogs(guildId: string, userId: string, sinceDay: string): { system_id: string; day: string; result: "done" | "skip" }[] {
@@ -901,6 +914,7 @@ export class Store {
            added_by = excluded.added_by, source_message_id = excluded.source_message_id`,
       )
       .run(guildId, key, name.trim(), month, day, addedBy, sourceMessageId);
+    this.dayChanged(guildId);
   }
 
   /** Messages in these channels, newest first. */
@@ -912,6 +926,7 @@ export class Store {
 
   deleteBirthday(guildId: string, key: string): void {
     this.db.prepare("DELETE FROM people WHERE guild_id = ? AND key = ?").run(guildId, key);
+    this.dayChanged(guildId);
   }
 
   birthdays(guildId: string): Birthday[] {

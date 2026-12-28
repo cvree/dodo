@@ -427,6 +427,7 @@ export function guideView(c: ChapterId, ctx: GuideContext, progress: GuideProgre
         ];
         actions.push(row(linkButton("https://calendar.google.com/calendar/u/0/r/settings", "Open Google Calendar", "📅"), button(gid("modal", g, "cal"), "Connect my calendar", ButtonStyle.Primary, "🔗")));
       }
+      body.push("", "🗓️ **#this-week** is your whole week, Monday to Sunday, in one picture that updates by itself: plans, reminders, birthdays, forms, and your daily check-ins as dots. Type a plan there, like **gym thu 6pm**, and it goes on. `/calendar week` shows just yours.");
       break;
     }
 
