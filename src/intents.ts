@@ -284,7 +284,8 @@ export function matchIntent(raw: string, ctx: IntentContext = {}): CommandCall |
 
   // ── people and plans ──
   if (/\bbirthdays\b|\b(upcoming|next|whose|who'?s) birthday\b|^birthdays?$/.test(t) && !/\bis (on )?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d)/.test(t)) return { command: "birthdays", sub: "list" };
-  if (/\b(what'?s|show|see|check)\b.*\bcalendar\b|\bmy calendar\b|\bmy (schedule|week ahead)\b|\bwhat'?s (coming up|on) this week\b/.test(t)) return { command: "calendar", sub: "week" };
+  if (/\b(calendar|week|weekly) (channel|board)\b|\bthis-week\b|\b(make|set up|create|bring back|add)\b.*\b(calendar|week) channel\b/.test(t)) return { command: "calendar", sub: "board" };
+  if (/\b(what'?s|show|see|check)\b.*\bcalendar\b|\bmy calendar\b|\bmy (schedule|week ahead|plans this week)\b|\bwhat'?s (coming up|on) this week\b|\bwhat do i have (this|on) week\b|\bthis week'?s (plans|schedule|calendar)\b/.test(t)) return { command: "calendar", sub: "week" };
 
   // ── the server (admins only; checked when it runs) ──
   if (/\b(tidy|clean)( up)?( the)? server\b|\btidy up\b$/.test(t)) return { command: "server", group: "tidy", sub: "now" };
@@ -333,7 +334,8 @@ export const AI_ACTIONS: Record<string, { say: string; call: (a: AiArgs) => Comm
   checkin_history: { say: "chart one check-in over time (what, days)", call: (a) => (a.what ? { command: "checkin", sub: "history", options: { what: a.what, days: clamp(a.days, 2, 365, 30) } } : null) },
   charts: { say: "chart all logged numbers like skin score (days)", call: (a) => ({ command: "checkin", sub: "chart", options: { days: clamp(a.days, 7, 365, 30) } }) },
   birthdays: { say: "list upcoming birthdays", call: () => ({ command: "birthdays", sub: "list" }) },
-  calendar: { say: "show the next 7 days of their calendar", call: () => ({ command: "calendar", sub: "week" }) },
+  calendar: { say: "show their week Monday to Sunday: plans, reminders, birthdays, check-ins, calendar", call: () => ({ command: "calendar", sub: "week" }) },
+  calendar_board: { say: "make or bring back the live weekly calendar channel", call: () => ({ command: "calendar", sub: "board" }) },
   guide: { say: "open the step-by-step guide", call: () => ({ command: "guide" }) },
   home: { say: "show the menu of everything Dodo does", call: () => ({ command: "dodo" }) },
   status: { say: "show Dodo's status and AI left today", call: () => ({ command: "status" }) },
@@ -423,7 +425,7 @@ export const PANEL: { key: string; label: string; emoji: string; call: CommandCa
   { key: "charts", label: "Charts", emoji: "📈", call: { command: "checkin", sub: "chart", options: { days: 30 } } },
   { key: "saves", label: "IG saves", emoji: "🔖", call: { command: "saves" } },
   { key: "birthdays", label: "Birthdays", emoji: "🎂", call: { command: "birthdays", sub: "list" } },
-  { key: "calendar", label: "Calendar", emoji: "📆", call: { command: "calendar", sub: "week" } },
+  { key: "calendar", label: "This week", emoji: "🗓️", call: { command: "calendar", sub: "week" } },
   { key: "systems", label: "Life systems", emoji: "🧭", call: { command: "checkin", group: "life", sub: "board" } },
   { key: "guide", label: "Guide", emoji: "🗺️", call: { command: "guide" } },
   { key: "help", label: "Help", emoji: "❓", call: { command: "help" } },
