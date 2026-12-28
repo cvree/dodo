@@ -316,6 +316,19 @@ export class SavesUi {
     await i.reply({ ...this.home(guild.id, i.user.id), ephemeral: true });
   }
 
+  /** The saves closest to a question and its related words, for answers ("Also in your Instagram saves"). Private to the asker. */
+  async related(guildId: string, userId: string, query: string, related: string[] = [], limit = 4): Promise<{ label: string; url: string }[]> {
+    const all = this.lib.forSearch(guildId, userId);
+    if (!all.length) return [];
+    const q = [query, ...related.slice(0, 4)].join(" ");
+    let qv: Float32Array | null = null;
+    if (all.some((s) => s.embedding)) qv = (await embed(this.d.brain, [q], "query").catch(() => null))?.[0] ?? null;
+    return rank(q, qv, all, limit).map(({ save }) => {
+      const name = (save.title || save.caption || save.summary || "a save").replace(/\s+/g, " ").trim();
+      return { label: `🔖 ${save.folder ? save.folder + " · " : ""}${name.length > 60 ? name.slice(0, 57) + "…" : name}`, url: save.url };
+    });
+  }
+
   async search(guildId: string, userId: string, query: string): Promise<Card> {
     const all = this.lib.forSearch(guildId, userId);
     if (!all.length) return importCard(true);
