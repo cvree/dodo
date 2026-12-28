@@ -1264,7 +1264,7 @@ export class Routines {
     }
   }
 
-  private listText(guildId: string, userId: string): string {
+  listText(guildId: string, userId: string): string {
     const today = this.today();
     const mine = new Map(this.checkins.mine(guildId, userId).map((u) => [u.tracker_id, u]));
     const lines = ["📋 **Your check-ins**"];
