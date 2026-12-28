@@ -115,6 +115,7 @@ import {
 } from "./guide.js";
 import { whenLabel } from "./when.js";
 import { Steward } from "./tidy.js";
+import { PatchChannel } from "./patchchannel.js";
 import { PaperService } from "./paper/service.js";
 import { PaperDiscord, issueControls, paperNote, sourceChannels, withArchivedThreads } from "./paper/discord.js";
 import type { IssueTrigger } from "./paper/dates.js";
@@ -206,7 +207,11 @@ export class Dodo implements ConnectorBackend {
       routines: this.routines,
       undo: (guild) => this.undoLayout(guild),
     });
+    this.patchNotes = new PatchChannel(() => this.client, store, config.timezone, (gid) => this.namedChannel(gid, "server-guide", "welcome-to-dodo", "weekly-recap"));
   }
+
+  /** #patch-notes: an MS Paint drawing of what changed, posted after every update. */
+  readonly patchNotes: PatchChannel;
 
   /** The weekly tidy, new-channel checks, archive weeding and /transfer. */
   readonly steward: Steward;
@@ -305,6 +310,12 @@ export class Dodo implements ConnectorBackend {
     log(text);
   }
 
+  /** After a restart onto a new version: the MS Paint patch notes in #patch-notes. */
+  private async postPatchNotes(prev: string | null): Promise<void> {
+    const cur = readVersion();
+    await this.patchNotes.announce(prev, cur && prev && prev !== cur.sha ? changesSince(prev, cur.sha) : []);
+  }
+
   private async onReady(): Promise<void> {
     log(`Logged in as ${this.client.user?.tag} in ${this.client.guilds.cache.size} server(s)`);
     // Timers first, so reminders and check-ins run while history is still loading.
@@ -320,7 +331,9 @@ export class Dodo implements ConnectorBackend {
     setInterval(() => this.steward.tick().catch((e) => log("tidy error", e)), 60_000);
     setInterval(() => this.saves.tick().catch((e) => log("saves library error", e)), 60_000);
     this.games.closeStale(); // sessions cut off while the bot was offline end where they were last seen
+    const prevVersion = this.store.getState("running_version"); // read before announceUpdate moves it on
     void this.announceUpdate().catch((e) => log("update notice error", e));
+    void this.postPatchNotes(prevVersion).catch((e) => log("patch notes error", e));
     void this.runBacklog();
     for (const guild of this.client.guilds.cache.values()) await this.syncGuild(guild);
   }
@@ -1478,6 +1491,8 @@ export class Dodo implements ConnectorBackend {
       case "tidy":
       case "transfer":
         return this.steward.runCommand(i);
+      case "patchnotes":
+        return this.patchNotes.runCommand(i);
       case "saves":
         return this.saves.command(i);
       case "setup":

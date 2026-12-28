@@ -366,6 +366,12 @@ export const commandData = [
     .addSubcommand((s) => s.setName("welcome").setDescription("Create or refresh the #welcome-to-dodo channel with the guide and FAQ"))
     .addSubcommand((s) =>
       s
+        .setName("patchnotes")
+        .setDescription("Make (or move) #patch-notes, where each update gets an MS Paint drawing, and post the latest")
+        .addChannelOption((o) => o.setName("channel").setDescription("Post them here instead of #patch-notes").addChannelTypes(ChannelType.GuildText)),
+    )
+    .addSubcommand((s) =>
+      s
         .setName("roles")
         .setDescription("Post or refresh the pick-your-routines menu (and its roles)")
         .addBooleanOption((o) => o.setName("repost").setDescription("Delete and post it again at the bottom")),
