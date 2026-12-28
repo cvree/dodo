@@ -3816,8 +3816,22 @@ export class Dodo implements ConnectorBackend {
   async connectorAsk(c: Caller, question: string): Promise<string> {
     const { guild, member } = this.ownerContext(c.ownerId);
     // Only the owner sees an AI app's chat, so the answer is the private kind, like a DM.
-    const result = await this.answerFor(guild, member, question, null);
-    return result.privateLinks.length ? `${result.text}\n\nMore matches:\n${result.privateLinks.join("\n")}` : result.text;
+    const r = await this.askDodo(guild, member, question, null);
+    const parts = [r.text || "Dodo had nothing to say to that."];
+    if (r.related.length) parts.push(`Related:\n${r.related.slice(0, 8).map((l) => `- ${l.label}: ${l.url}`).join("\n")}`);
+    if (r.privateLinks.length) parts.push(`More matches:\n${r.privateLinks.join("\n")}`);
+    if (r.changes.length) parts.push(`Dodo would change: ${r.changes.map((x) => describeCall(x)).join("; ")}. To do it, call change_dodo with the same request.`);
+    if (r.tryCalls.length) parts.push(`Worth trying (use run_dodo): ${r.tryCalls.map((x) => describeCall(x)).join("; ")}`);
+    return parts.join("\n\n");
+  }
+
+  async connectorChange(c: Caller, request: string): Promise<string> {
+    const { guild, member } = this.ownerContext(c.ownerId);
+    const r = await this.askDodo(guild, member, request, null);
+    if (!r.changes.length) return `${r.text || "Dodo didn't find a setting to change in that."}\n\n(No changes made. Call dodo_commands to see which settings can change.)`;
+    const results = await this.applyCalls(guild, member, r.changes);
+    this.connectorLog(c, `changed: ${r.changes.map((x) => describeCall(x)).join("; ")}`);
+    return `Changes:\n${results.join("\n")}`;
   }
 
   async connectorRun(c: Caller, request: string): Promise<string> {
@@ -3862,24 +3876,18 @@ export class Dodo implements ConnectorBackend {
   }
 
   async connectorCommands(_c: Caller): Promise<string> {
-    const lines: string[] = [
-      "Dodo works from plain words (DM it, #ask, @Dodo, /dodo say:), buttons (/dodo), and these slash commands.",
-      "Use run_dodo with the plain words; slash commands are listed so you know what exists and what options mean.",
+    return [
+      "Dodo works from plain words (DM it, #ask, @Dodo, /dodo say:), buttons (/dodo), and slash commands.",
+      "From here: run_dodo runs a feature in plain words; change_dodo changes settings (lines tagged [setting]); ask_dodo answers questions.",
+      "Words that delete things never run this way; the user does those with the slash command in Discord.",
       "",
-    ];
-    const opt = (o: any) => `${o.name}${o.required ? "" : "?"}${o.choices?.length ? ` (${o.choices.map((ch: any) => ch.value).join("|")})` : ""}`;
-    for (const cmd of commandData.map((d: any) => (typeof d.toJSON === "function" ? d.toJSON() : d))) {
-      lines.push(`/${cmd.name}: ${cmd.description}`);
-      for (const o of cmd.options ?? []) {
-        if (o.type === 1) lines.push(`  /${cmd.name} ${o.name}: ${o.description}${o.options?.length ? ` [${o.options.map(opt).join(", ")}]` : ""}`);
-        else if (o.type === 2) for (const sub of o.options ?? []) lines.push(`  /${cmd.name} ${o.name} ${sub.name}: ${sub.description}${sub.options?.length ? ` [${sub.options.map(opt).join(", ")}]` : ""}`);
-        else lines.push(`  option ${opt(o)}: ${o.description}`);
-      }
-    }
-    lines.push("", "Everyday buttons on /dodo:", ...PANEL.map((p) => `- ${p.emoji} ${p.label}: ${describeCall(p.call)}${p.admin ? " (admins)" : ""}`));
-    lines.push("", "Plain-words examples: " + PANEL_TEXT.split("\n").pop()!.replace(/^>\s*/, ""));
-    lines.push("Words that delete things never run from plain words; the user must use the slash command in Discord.");
-    return lines.join("\n");
+      catalogText(),
+      "",
+      mapText().replace(/\*\*/g, "").replace(/_/g, ""),
+      "",
+      "Everyday buttons on /dodo:",
+      ...PANEL.map((p) => `- ${p.emoji} ${p.label}: ${describeCall(p.call)}${p.admin ? " (admins)" : ""}`),
+    ].join("\n");
   }
 
   async connectorStatus(c: Caller): Promise<string> {

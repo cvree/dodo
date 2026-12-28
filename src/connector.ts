@@ -29,6 +29,7 @@ export interface ConnectorBackend {
   connectorRemind(c: Caller, text: string, whenIso: string, repeat: string | null): Promise<string>;
   connectorAsk(c: Caller, question: string): Promise<string>;
   connectorRun(c: Caller, request: string): Promise<string>;
+  connectorChange(c: Caller, request: string): Promise<string>;
   connectorCommands(c: Caller): Promise<string>;
   connectorStatus(c: Caller): Promise<string>;
   connectorChannels(c: Caller): Promise<string>;
@@ -45,7 +46,7 @@ const READ = { readOnlyHint: true, openWorldHint: false } as const;
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 
 export const TOOL_NAMES = [
-  "add_reminder", "ask_dodo", "create_channel", "dodo_commands", "dodo_status", "list_channels", "message_me",
+  "add_reminder", "ask_dodo", "change_dodo", "create_channel", "dodo_commands", "dodo_status", "list_channels", "message_me",
   "post_message", "read_channel", "recent_saved", "run_dodo", "save_to_discord", "search_saved", "upcoming",
 ] as const;
 
@@ -57,7 +58,7 @@ export function buildMcpServer(backend: ConnectorBackend, caller: Caller): McpSe
         "Dodo is the user's personal Discord bot: it files everything they post (quotes, videos, gift ideas, health notes, plans), " +
         "reminds them, runs daily check-ins, prints a daily paper and more. Use ask_dodo for any question about their life or saved things, " +
         "run_dodo to do anything Dodo can do (say it in plain words), dodo_commands to learn what Dodo can do and how features connect, " +
-        "and the channel tools to read or post in their Discord. Answers include links back to Discord; keep them.",
+        "change_dodo to change Dodo's settings, and the channel tools to read or post in their Discord. Answers include links back to Discord; keep them.",
     },
   );
   type Def = { title: string; description: string; inputSchema: z.ZodRawShape; annotations: Record<string, boolean> };
@@ -132,6 +133,19 @@ export function buildMcpServer(backend: ConnectorBackend, caller: Caller): McpSe
       annotations: WRITE,
     },
     ({ request }) => backend.connectorRun(caller, request),
+  );
+  tool(
+    "change_dodo",
+    {
+      title: "Change how Dodo works",
+      description:
+        "Change Dodo's settings by saying it in plain words: 'send my paper at 7am instead', 'ask my weight at 8am', 'move my check-ins to the evening', " +
+        "'turn off quote of the day'. Dodo works out which settings that means, checks them against its real commands, and applies them. " +
+        "Only settings change (marked [setting] in dodo_commands); nothing is deleted. Returns what changed.",
+      inputSchema: { request: z.string().min(1).max(500).describe("The change, in plain words") },
+      annotations: WRITE,
+    },
+    ({ request }) => backend.connectorChange(caller, request),
   );
   tool(
     "dodo_status",

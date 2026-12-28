@@ -18,7 +18,7 @@ function fakeBackend(seen: unknown[] = [], approvals: PendingRequest[] = []): Co
   const say = (name: string) => async (c: Caller, ...args: unknown[]) => (seen.push([name, c.via, ...args]), `${name} ok`);
   return {
     connectorSearch: say("search"), connectorRecent: say("recent"), connectorReminders: say("upcoming"), connectorSave: say("save"),
-    connectorRemind: say("remind"), connectorAsk: say("ask"), connectorRun: say("run"), connectorCommands: say("commands"),
+    connectorRemind: say("remind"), connectorAsk: say("ask"), connectorRun: say("run"), connectorChange: say("change"), connectorCommands: say("commands"),
     connectorStatus: say("status"), connectorChannels: say("channels"), connectorRead: say("read"), connectorPost: say("post"),
     connectorCreateChannel: say("create"), connectorDm: say("dm"),
     connectorApproval: async (_o, r) => void approvals.push(r),
@@ -153,7 +153,8 @@ test("connector: every tool is listed and acts as the owner, through the app tha
   assert.deepEqual(res.content, [{ type: "text", text: "ask ok" }]);
   await client.callTool({ name: "run_dodo", arguments: { request: "print my paper" } });
   await client.callTool({ name: "create_channel", arguments: { name: "trip-ideas", private: true } });
-  assert.deepEqual(seen, [["ask", "ChatGPT", "gift ideas for mom?"], ["run", "ChatGPT", "print my paper"], ["create", "ChatGPT", "trip-ideas", null, null, true]]);
+  await client.callTool({ name: "change_dodo", arguments: { request: "send my paper at 7am" } });
+  assert.deepEqual(seen, [["ask", "ChatGPT", "gift ideas for mom?"], ["run", "ChatGPT", "print my paper"], ["create", "ChatGPT", "trip-ideas", null, null, true], ["change", "ChatGPT", "send my paper at 7am"]]);
   await client.close();
 });
 

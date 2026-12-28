@@ -17,9 +17,15 @@ There are two separate things here:
 |---|---|---|
 | **Claude**, any plan | ✅ Web, desktop and phone. Free plan: 1 custom connector, which is enough. [Claude docs](https://claude.com/docs/connectors/custom/remote-mcp) | ✅ **Claude Code** on Pro or Max, at claude.ai/code, on GitHub |
 | **Gemini**, free | ✅ Web and phone, once added on the web. Needs a personal Google account, in the US, in English, with Gemini Apps Activity on. Gemini asks you before every change. [Google help](https://support.google.com/gemini/answer/17209137) | ✅ **Jules** (free: 15 tasks a day) at jules.google, on GitHub |
-| **ChatGPT** | ⚠️ Depends on the plan. Custom MCP apps are added on the web at chatgpt.com/plugins. OpenAI's help pages clearly list Business and Enterprise; Plus and Pro are reported to work but OpenAI's own pages disagree, and Free and Go aren't listed. Try it: if **Add custom MCP server** isn't there, your plan doesn't have it. Phone use isn't supported yet. [OpenAI help](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt) | ✅ **Codex**: Plus and Pro have Codex on the web, with GitHub. Free and Go only have it in the desktop app. [Codex plans](https://developers.openai.com/codex/pricing) |
+| **ChatGPT** | ⚠️ Depends on the plan. Custom MCP apps are added on the web at chatgpt.com/plugins. On **Business and Edu** (school) workspaces only admins, or members an admin allows, can add one, and it's off by default. Plus and Pro are reported to work but OpenAI's own pages disagree; Free and Go aren't listed. Try it: if **Add custom MCP server** isn't there, your plan doesn't have it. Phone use isn't supported yet. [OpenAI help](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt) | ✅ **Codex**: Plus and Pro have Codex on the web, with GitHub. On Edu it's up to the school. Free and Go only have it in the desktop app. [Codex plans](https://developers.openai.com/codex/pricing) |
 
 These change often. If a menu has moved, the app's own help page is the source of truth.
+
+**ChatGPT through school (Cal State and other universities)?** That's usually **ChatGPT Edu**, a
+school workspace, not a personal Plus plan. To check: click your name at the bottom left of
+chatgpt.com. If you see your school's name as a workspace (or you sign in through your campus
+login), it's Edu, and the school decides whether custom connections and Codex are allowed. If the
+**Add custom MCP server** option is missing there, ask campus IT, or use Claude or Gemini for Dodo.
 
 ## Turn on the connector (once, about 5 minutes)
 
@@ -55,7 +61,8 @@ Advanced**. In a chat, pick Dodo from the **+** menu.
 |---|---|
 | "What gift ideas did I save for mom?" · "What did I say about retinol in November?" | `ask_dodo`: the same answer Dodo gives in a DM, with links |
 | "Print my paper" · "Chart my weight" · "Turn on screen time" · "Tidy up the server" | `run_dodo`: runs the feature. Charts, PDFs and buttons land in your Discord DMs |
-| "What commands does Dodo have?" · "How do check-ins and the recap fit together?" | `dodo_commands`: every command, option and button |
+| "What commands does Dodo have?" · "How do check-ins and the recap fit together?" | `dodo_commands`: every command, option and setting, and how features feed each other |
+| "Send my paper at 7am instead" · "Ask my weight at 8am" · "Turn off quote of the day" | `change_dodo`: works out which settings that means, checks them, and changes them |
 | "What's in #inbox?" · "Read my last 10 quotes" | `read_channel` |
 | "Post this in #trip-ideas" · "Make a private #budget-2027 channel under Money" | `post_message`, `create_channel` |
 | "Save this conversation to Discord" · "Remind me Sunday 5pm to call grandma" | `save_to_discord`, `add_reminder` |

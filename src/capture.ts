@@ -1,7 +1,8 @@
 // Runs a command for an AI app (through the connector) with no Discord message or tap behind it.
 // Everything the handler replies is collected, so the app gets Dodo's answer as text. Replies
 // that carry buttons, menus or files can't be used from a chat app, so they're also kept to be
-// sent to the owner's Discord DMs.
+// sent to the owner's Discord DMs. (surface.ts's collectCommand keeps text only, which suits
+// settings changes; features like the paper or a chart hand back files, so run_dodo uses this.)
 
 import type { ChatInputCommandInteraction, CommandInteractionOptionResolver, Guild, GuildMember, TextBasedChannel } from "discord.js";
 import { NeedsTap } from "./surface.js";
