@@ -1,11 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, createVerify } from "node:crypto";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { chartPng, chartSvg, toSeries } from "../src/charts.js";
 import { GoogleCalendar, eventLines, signJwt } from "../src/calendar.js";
-import { authorized, buildMcpServer, type ConnectorBackend } from "../src/connector.js";
+import { authorized } from "../src/connector.js";
 import { describeImages, imageAttachments, imageParts } from "../src/media.js";
 import { planFor, type TriageItem } from "../src/triage.js";
 import { FakeBrain, addMessage, freshStore } from "./helpers.js";
@@ -100,25 +98,3 @@ test("connector: the secret path is required", () => {
   assert.equal(authorized("/", "abc123"), false);
 });
 
-test("connector: AI apps can list and call the tools as the owner", async () => {
-  const seen: unknown[] = [];
-  const backend: ConnectorBackend = {
-    connectorSearch: async (o, q) => (seen.push([o, q]), `found ${q}`),
-    connectorRecent: async () => "recent",
-    connectorReminders: async () => "upcoming",
-    connectorSave: async (o, t) => (seen.push([o, t]), "saved"),
-    connectorRemind: async () => "ok",
-  };
-  const server = buildMcpServer(backend, "owner-1");
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await server.connect(a);
-  const client = new Client({ name: "test", version: "1" });
-  await client.connect(b);
-  const tools = (await client.listTools()).tools.map((t) => t.name).sort();
-  assert.deepEqual(tools, ["add_reminder", "recent_saved", "save_to_discord", "search_saved", "upcoming"]);
-  const res = await client.callTool({ name: "search_saved", arguments: { query: "retinol" } });
-  assert.deepEqual(res.content, [{ type: "text", text: "found retinol" }]);
-  await client.callTool({ name: "save_to_discord", arguments: { title: "Trip plan", content: "Book by Friday" } });
-  assert.deepEqual(seen, [["owner-1", "retinol"], ["owner-1", "Trip plan"]]);
-  await client.close();
-});

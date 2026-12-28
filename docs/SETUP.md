@@ -119,21 +119,18 @@ The bot uses a "robot" Google account to read your calendar and add events. You 
 
 Then: say "dentist Thursday 3pm" and the bot offers a **📅 Add to Google Calendar** button. Your week shows up in the Sunday review and in answers only you can see (DMs).
 
-## 6. Use Dodo from the Gemini app or Claude (optional)
+## 6. Use Dodo from ChatGPT, Claude or Gemini (optional)
 
-Ask the Gemini app "what skincare stuff did I save this month?", or say "save this conversation to my Discord", and it happens.
+Ask ChatGPT, Claude or the Gemini app "what skincare stuff did I save this month?", "print my paper", or "make a private #trip-ideas channel", and it happens in Discord.
 
 1. In Google Cloud: **VM instances** → your VM → **Edit** → tick **Allow HTTP traffic** and **Allow HTTPS traffic** → **Save**.
-2. Get your Discord user ID: Discord **Settings → Advanced → Developer Mode** on, then right-click your name → **Copy User ID**.
-3. In the SSH window:
+2. In the SSH window:
    ```bash
-   cd ~/dodo && bash deploy/enable-connector.sh YOUR_DISCORD_USER_ID
+   cd ~/dodo && bash deploy/enable-connector.sh
    ```
-4. It prints an address like `https://34-12-56-78.sslip.io/mcp/…`. **Keep it private.** Anyone with it can read what you can.
-5. **Gemini:** on a computer, go to gemini.google.com → **Settings → Connected apps** → add a custom app → paste the address. It then works in the iPhone app too. Type **@Dodo** in a chat to use it.
-6. **Claude (optional):** claude.ai → **Settings → Connectors → Add custom connector** → paste the same address.
+3. It prints an address like `https://34-12-56-78.sslip.io/mcp`. Paste it into each app. When an app connects, Dodo DMs you a 4-digit code and an **Allow** button; nothing gets in without that tap.
 
-What it can do: search your saved stuff, list recent saves, show what's coming up, save a summary of the chat to Discord, set a reminder. It sees what you can see in Discord, **except save-only channels**.
+Where to paste it in each app, which plans allow it, what to ask, and how to let their coding agents change Dodo: [ai-apps.md](ai-apps.md). It sees what you can see in Discord, **except save-only channels**, and never deletes anything. `/status` lists connected apps with a **Disconnect** button.
 
 ## First run in Discord
 
@@ -206,7 +203,7 @@ Each channel has a mode:
 | Need to restore the database | A copy is saved every night in `data/backups` (last 7 days). `sudo systemctl stop dodo`, copy one over `data/dodo.db`, delete `data/dodo.db-wal` and `data/dodo.db-shm`, then start it again |
 | Bot is online but ignores messages | Turn on **Message Content Intent** (step 1.2), then `sudo systemctl restart dodo` |
 | "Used up today's AI budget" | Normal on heavy days on the free tier. Everything is saved and gets filed after midnight Pacific. Turning on your AI Pro credits (step 2) mostly ends this. |
-| Gemini says it can't reach the connector | Check step 6.1 (HTTP/HTTPS boxes), then `sudo systemctl status caddy` |
+| An AI app says it can't reach the connector | Check step 6.1 (HTTP/HTTPS boxes), then `sudo systemctl status caddy`. More in [ai-apps.md](ai-apps.md#troubleshooting) |
 | Calendar says it can't see your calendar | Share it with the robot email (step 5.7) with "Make changes to events" |
 | Reels only get a short summary | Instagram often blocks servers. Optional: export Instagram cookies from a logged-in browser to a `cookies.txt` file on the server and set `YT_DLP_COOKIES=/home/you/dodo/cookies.txt`. Use a cookies file only from your own account, and know Instagram may flag automated access. |
 | Lists don't pin | Give the bot's role **Pin Messages** in Server Settings → Roles |

@@ -50,8 +50,11 @@ export interface Config {
   ytDlpCookies: string | null;
   /** Google service account key file, for Google Calendar. */
   googleServiceAccountFile: string | null;
-  /** Connector for the Gemini app / Claude (off unless a secret is set). */
-  connector: { port: number; secret: string; ownerId: string } | null;
+  /**
+   * Connector for ChatGPT, Claude and the Gemini app (off unless set up with deploy/enable-connector.sh).
+   * `publicUrl` turns on sign-in (approved in Discord DMs); `secret` is the older secret-address way.
+   */
+  connector: { port: number; secret: string; ownerId: string; publicUrl: string | null } | null;
   /** Fitbit / Pixel Watch sync through the Google Health API (off unless both are set; see docs/fitbit.md). */
   fitbit: { clientId: string; clientSecret: string } | null;
   /** Dodo Daily (the four-page paper): place line, coarse forecast location, public event feeds. */
@@ -99,13 +102,16 @@ export function loadConfig(): Config {
     ytDlpPath: process.env.YT_DLP_PATH || null,
     ytDlpCookies: process.env.YT_DLP_COOKIES || null,
     googleServiceAccountFile: process.env.GOOGLE_SERVICE_ACCOUNT_FILE || null,
-    connector: process.env.CONNECTOR_SECRET
-      ? {
-          port: num("CONNECTOR_PORT", 8787),
-          secret: env("CONNECTOR_SECRET"),
-          ownerId: env("CONNECTOR_OWNER_DISCORD_ID"),
-        }
-      : null,
+    connector:
+      process.env.CONNECTOR_PUBLIC_URL || process.env.CONNECTOR_SECRET
+        ? {
+            port: num("CONNECTOR_PORT", 8787),
+            secret: process.env.CONNECTOR_SECRET ?? "",
+            // Empty means the server owner.
+            ownerId: process.env.CONNECTOR_OWNER_DISCORD_ID ?? "",
+            publicUrl: process.env.CONNECTOR_PUBLIC_URL?.replace(/\/+$/, "") || null,
+          }
+        : null,
     fitbit:
       process.env.GOOGLE_HEALTH_CLIENT_ID && process.env.GOOGLE_HEALTH_CLIENT_SECRET
         ? { clientId: process.env.GOOGLE_HEALTH_CLIENT_ID, clientSecret: process.env.GOOGLE_HEALTH_CLIENT_SECRET }

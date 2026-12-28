@@ -680,6 +680,10 @@ export class Store {
     return this.db.prepare("SELECT key, value FROM state WHERE substr(key, 1, ?) = ?").all(prefix.length, prefix) as any;
   }
 
+  deleteState(key: string): void {
+    this.db.prepare("DELETE FROM state WHERE key = ?").run(key);
+  }
+
   setState(key: string, value: string): void {
     this.db
       .prepare("INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")

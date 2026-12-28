@@ -21,7 +21,7 @@ Post anything (a thought, an Instagram reel, a YouTube link, a quote, a gift ide
 - **does what you say**: "print my paper", "what did I eat yesterday", "turn on screen time" in a DM run the feature; `/dodo` shows every feature as a button, and 14 commands cover the rest
 - **understands what you're asking**: Dodo works out whether you want something done, one thing found, everything closely related, or help with Dodo itself, and answers in the shape you asked for (one line, a list, steps, a timeline, a comparison). Searches bring back closely related posts and Instagram saves underneath. "How do my check-ins get into the paper?" explains how the commands fit together, from the real command list. "Send my paper in the morning and ask weight at 8am" lists both changes and makes them after one tap; anything no setting covers goes on a wishlist for the next update. See [docs/ask.md](docs/ask.md)
 - **explains itself**: a #welcome-to-dodo guide with a living FAQ, `/guide`, a walkthrough that sets up each feature with you as you go, `/guide question:` in plain words, and dates and times on everything it saves
-- **works from the Gemini app**: "what did I save about retinol?" or "save this chat to my Discord"
+- **works from ChatGPT, Claude and Gemini**: "what did I save about retinol?", "print my paper", "post this in #trip-ideas". Sign-in is one tap in your Discord DMs. Their coding agents (Claude Code, Codex, Jules) can change Dodo itself through a pull request. See [docs/ai-apps.md](docs/ai-apps.md)
 
 Built for a small household server (you, your partner, a couple of friends), with real privacy between members.
 
@@ -37,7 +37,7 @@ Built for a small household server (you, your partner, a couple of friends), wit
 - "skin 6/10" → 📈, and a trend chart lands in the Sunday review.
 - 8:00 → "☀️ Morning, Sam": 💧 Water · 🏃 Workout · 🛡️ Focus. Tap what you did. Sunday's recap: "✅ Solid: 💧 Hydration (7/7)".
 - "Mom's birthday is March 3" → a ping on Feb 24 with the gift ideas you saved for her.
-- In the Gemini app: "save a summary of this chat to my Discord" → it shows up in #inbox, already sorted.
+- In ChatGPT, Claude or Gemini: "save a summary of this chat to my Discord" → it shows up in #inbox, already sorted.
 
 ## Privacy
 Each channel is **full** (read by the AI), **save-only** (kept and searchable, never sent to the AI), or **off** (ignored). Answers never show anyone something they can't already open.
