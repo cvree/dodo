@@ -122,7 +122,7 @@ export class Steward {
     const totals = this.store.messageCountsSince(guild.id, 0);
     const trackers = this.hooks.routines.trackerHomes(guild);
     const protect = new Set<string>(trackers.map((t) => t.channelId));
-    const keepNames = new Set([...HQ_CHANNELS, GUIDE_CHANNEL, "screen-time", "daily-printout", "this-week"]);
+    const keepNames = new Set([...HQ_CHANNELS, GUIDE_CHANNEL, "screen-time", "daily-printout", "this-week", "patch-notes"]); // quiet between updates, but never archived
     for (const c of channels) {
       if (c.pinned || c.privateTo || keepNames.has(c.name) || c.name.startsWith("daily-printout")) protect.add(c.id);
     }

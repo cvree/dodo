@@ -11,6 +11,8 @@ export const BUNDLED_FONTS = [
   // The four-page Dodo Daily (src/paper): newspaper faces, all SIL Open Font License (OFL-*.txt next to them).
   "BodoniModa-Bold.ttf", "Fraunces-Bold.ttf", "Fraunces-SemiBold.ttf", "Lora-Regular.ttf", "Lora-SemiBold.ttf", "Lora-Italic.ttf",
   "DMSans-Regular.ttf", "DMSans-SemiBold.ttf", "DMSans-Bold.ttf", "BarlowCondensed-SemiBold.ttf",
+  // Patch notes drawn like MS Paint (src/patchnotes.ts). OFL too.
+  "ComicNeue-Regular.ttf", "ComicNeue-Bold.ttf",
 ];
 
 /** The bundled font files that are really there. */

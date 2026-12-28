@@ -28,7 +28,7 @@ export function legacyName(call: Pick<CommandCall, "command" | "group" | "sub"> 
       if (group === "tidy") return "tidy";
       if (sub === "plan") return "setup";
       if (sub === "undo") return "garden";
-      return sub ?? "setup"; // optimize, build, transfer, mode, modes, welcome, roles
+      return sub ?? "setup"; // optimize, build, transfer, mode, modes, welcome, roles, patchnotes
     case "checkin":
       if (group === "life") return "life";
       if (sub === "chart") return "chart";
@@ -48,7 +48,7 @@ export function legacyName(call: Pick<CommandCall, "command" | "group" | "sub"> 
 
 /** What a member needs to run it. Plain words skip Discord's own command permissions, so this is checked in code. */
 export function permissionFor(legacy: string): "ManageChannels" | "ManageRoles" | null {
-  if (["setup", "garden", "optimize", "build", "tidy", "transfer", "mode", "modes", "welcome"].includes(legacy)) return "ManageChannels";
+  if (["setup", "garden", "optimize", "build", "tidy", "transfer", "mode", "modes", "welcome", "patchnotes"].includes(legacy)) return "ManageChannels";
   if (legacy === "roles") return "ManageRoles";
   return null;
 }
@@ -292,6 +292,7 @@ export function matchIntent(raw: string, ctx: IntentContext = {}): CommandCall |
   if (/\b(optimi[sz]e|redesign)( the| my)? server\b/.test(t)) return { command: "server", sub: "optimize" };
   if (/\b(organi[sz]e|sort|arrange)( the| my)? (server|channels)\b/.test(t)) return { command: "server", sub: "plan" };
   if (/\b(refresh|rebuild|update|make|fix)( the)? welcome( channel)?\b/.test(t)) return { command: "server", sub: "welcome" };
+  if (/\b(patch ?notes|change ?log)\b/.test(t) && /\b(post|make|show|set up|repost|redo|channel)\b/.test(t)) return { command: "server", sub: "patchnotes" };
   if (/\b(post|refresh|repost|update)( the)? (roles?|routines?) (menu|picker|list)\b/.test(t)) return { command: "server", sub: "roles" };
   if (/\b(channel )?modes\b/.test(t) && /\b(show|list|my|what|which)\b/.test(t)) return { command: "server", sub: "modes" };
 
