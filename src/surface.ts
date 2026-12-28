@@ -138,3 +138,143 @@ export function messageCommand(m: Message, guild: Guild, member: GuildMember, na
   };
   return surface as unknown as ChatInputCommandInteraction;
 }
+
+/** The words of a reply, whatever shape the handler sent it in (text, embeds, a file). */
+export function payloadText(o: Payload): string {
+  if (typeof o === "string") return o;
+  const parts: string[] = [];
+  if (o.content) parts.push(String(o.content));
+  for (const e of (o.embeds as { title?: string; description?: string; data?: { title?: string; description?: string } }[] | undefined) ?? []) {
+    const d = e.data ?? e;
+    parts.push([d.title, d.description].filter(Boolean).join("\n"));
+  }
+  if (!parts.length && Array.isArray(o.files) && o.files.length) parts.push("(sent a file)");
+  return parts.join("\n").trim();
+}
+
+/**
+ * A command run with nobody watching a Discord reply: a change made from a confirm card, or by a connected
+ * assistant. Every reply is kept as text, in order, and `done()` returns it. Forms throw NeedsTap.
+ */
+export function collectCommand(guild: Guild, member: GuildMember, name: string, options: CommandInteractionOptionResolver, channelId: string | null = null): { interaction: ChatInputCommandInteraction; done: () => string } {
+  const out: string[] = [];
+  let lastIndex = -1;
+  const keep = (o: Payload) => {
+    out.push(payloadText(o));
+    lastIndex = out.length - 1;
+    return { id: `collected-${lastIndex}`, edit: async (p: Payload) => void (out[lastIndex] = payloadText(p)) };
+  };
+  const channel = channelId ? (guild.channels.cache.get(channelId) ?? null) : null;
+  const surface = {
+    commandName: name,
+    options,
+    user: member.user,
+    member,
+    memberPermissions: member.permissions,
+    guild,
+    guildId: guild.id,
+    channel,
+    channelId,
+    client: guild.client,
+    id: `collect-${Date.now()}`,
+    createdTimestamp: Date.now(),
+    locale: "en-US",
+    deferred: false,
+    replied: false,
+    inGuild: () => true,
+    inCachedGuild: () => true,
+    isRepliable: () => true,
+    isCommand: () => true,
+    isChatInputCommand: () => true,
+    isButton: () => false,
+    isStringSelectMenu: () => false,
+    isModalSubmit: () => false,
+    isMessageComponent: () => false,
+    isAutocomplete: () => false,
+    async reply(o: Payload) {
+      surface.replied = true;
+      return keep(o);
+    },
+    async deferReply() {
+      surface.deferred = true;
+    },
+    async editReply(o: Payload) {
+      if (lastIndex >= 0) out[lastIndex] = payloadText(o);
+      else keep(o);
+      return { id: `collected-${lastIndex}` };
+    },
+    async followUp(o: Payload) {
+      return keep(o);
+    },
+    async fetchReply() {
+      return { id: `collected-${lastIndex}` };
+    },
+    async deleteReply() {
+      if (lastIndex >= 0) out[lastIndex] = "";
+    },
+    async showModal() {
+      throw new NeedsTap();
+    },
+  };
+  return { interaction: surface as unknown as ChatInputCommandInteraction, done: () => out.filter(Boolean).join("\n").trim() };
+}
+
+/**
+ * One of several commands run from a single tap (a "Do all" on a change card). The tap's own reply is
+ * already used, so each command's replies arrive as private follow-ups, buttons and all.
+ */
+export function followUpCommand(i: ButtonInteraction, guild: Guild, member: GuildMember, name: string, options: CommandInteractionOptionResolver): ChatInputCommandInteraction {
+  let last: Message | null = null;
+  const priv = (o: Payload) => {
+    const base = typeof o === "string" ? { content: o } : o;
+    const { ephemeral: _e, fetchReply: _r, withResponse: _w, ...rest } = base as Record<string, unknown>;
+    return { allowedMentions: { parse: [] }, ...rest, ephemeral: true } as Parameters<ButtonInteraction["followUp"]>[0] & object;
+  };
+  const over: Record<string | symbol, unknown> = {
+    commandName: name,
+    options,
+    guild,
+    guildId: guild.id,
+    member,
+    memberPermissions: member.permissions,
+    inGuild: () => true,
+    deferred: false,
+    replied: false,
+    isButton: () => false,
+    isChatInputCommand: () => true,
+    isMessageComponent: () => false,
+    async reply(o: Payload) {
+      last = (await i.followUp(priv(o))) as Message;
+      over.replied = true;
+      return last;
+    },
+    async deferReply() {
+      over.deferred = true;
+    },
+    async editReply(o: Payload) {
+      if (last) return (last = (await i.webhook.editMessage(last, priv(o) as never)) as Message);
+      last = (await i.followUp(priv(o))) as Message;
+      over.replied = true;
+      return last;
+    },
+    async followUp(o: Payload) {
+      return i.followUp(priv(o));
+    },
+    async fetchReply() {
+      return last;
+    },
+    async deleteReply() {
+      if (last) await i.webhook.deleteMessage(last).catch(() => {});
+    },
+    async showModal() {
+      throw new NeedsTap();
+    },
+  };
+  return new Proxy(i, {
+    get(target, key) {
+      if (key in over) return over[key];
+      const v = Reflect.get(target, key, target);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  }) as unknown as ChatInputCommandInteraction;
+}

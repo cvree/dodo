@@ -266,6 +266,8 @@ export function guideView(c: ChapterId, ctx: GuideContext, progress: GuideProgre
         "**Ask me about anything you've saved, in normal words.** I answer with a link to the original message and the date you saved it.",
         `Three ways: post in ${ch(ctx, "ask")}, @mention me anywhere, or DM me.`,
         "Time words work too: _\"what did I save last weekend?\"_, _\"reels from October\"_.",
+        "**I work out what you're after:** one thing (_\"when did I start retinol?\"_), everything close to a topic (_\"everything related to my skin routine\"_), a list, steps or a timeline. Related posts and saves come underneath.",
+        "**Ask about me, too:** _\"how do my check-ins get into the paper?\"_ explains how the commands fit together, and _\"send my paper in the morning and ask weight at 8am\"_ makes the changes after one tap.",
         "",
         "**Try it now:** tap **Ask Dodo something** and type a question, like _\"what gift ideas do I have?\"_ Only you will see the answer.",
       ];

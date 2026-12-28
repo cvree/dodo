@@ -39,7 +39,9 @@ import { triage, planFor, type TriageInput, type TriageItem } from "./triage.js"
 import { extractUrls, platformOf, renderSummary, summarizeLink, worthSummarizing } from "./links.js";
 import { Library } from "./library.js";
 import { SavesUi } from "./saves.js";
-import { answerQuestion, jumpLink, searchQuery, splitByAudience } from "./answer.js";
+import { answerQuestion, jumpLink, relatedBlock, searchQuery, splitByAudience } from "./answer.js";
+import { ABOUT_SCHEMA, WISHLIST_WORDS, aboutPrompt, addWish, guessKind, understand, type AnswerShape, type AskResult, type Wish } from "./ask.js";
+import { CATALOG, catalogText, changeWords, featureText, featuresIn, mapText, parseCommandText, validateCall } from "./catalog.js";
 import { renderList } from "./lists.js";
 import { askModal, billChecklist, guideFor, guidePath, listLines, localTime, nextDaily, nextMonthly, parseBills, parseBirthdayLines, parseTime, renderWalkthrough, timeLabel, type Ask } from "./life/guides.js";
 import { weeklyReview } from "./review.js";
@@ -66,7 +68,7 @@ import { SMALL_START, addDays, weekdayOf, digestFor, needsSetup, nextSuggestion,
 import { birthdayLabel, packingList, parseBirthday, renderBoard, renderDigest, startCard, systemLine, upcomingBirthdays, type DigestRecord } from "./life/ui.js";
 import { commandData } from "./commands.js";
 import { PANEL, PANEL_TEXT, addressedText, classifyIntent, describeCall, legacyName, looksLikeCommand, matchIntent, permissionFor, type CommandCall } from "./intents.js";
-import { NeedsTap, asCommand, messageCommand, optionsFor } from "./surface.js";
+import { NeedsTap, asCommand, collectCommand, followUpCommand, messageCommand, optionsFor } from "./surface.js";
 import { GARDEN_PARTS, OPTIMIZE_PARTS, PART_INFO, PICK_AREAS, allPick, decodePick, describePick, encodePick, filterGarden, type Pick, type PickArea, type Part } from "./pick.js";
 import { kit as kitOf, planKit, renderKit } from "./kits.js";
 import { GUIDE_CHANNEL, WINDOW_DAYS, channelIntro, channelRank, filterOptimize, optimizeIsEmpty, planOptimize, renderGuide, renderOptimize, sectionBlurb, type GuideSection, type OptimizePlan } from "./optimize.js";
@@ -706,8 +708,9 @@ export class Dodo implements ConnectorBackend {
     if (!asker) return;
     if ("sendTyping" in m.channel) await m.channel.sendTyping().catch(() => {});
     try {
-      const result = await this.answerFor(guild, asker, question, m.guild ? m.channelId : null);
-      await m.reply({ content: result.text, allowedMentions: { repliedUser: false, parse: [] } });
+      const result = await this.askDodo(guild, asker, question, m.guild ? m.channelId : null);
+      const card = this.askCard(guild, asker, result, `m${m.id}`);
+      await m.reply({ ...card, allowedMentions: { repliedUser: false, parse: [] } });
       if (result.privateLinks.length) {
         await asker
           .send(`🔒 More matches for “${question.slice(0, 80)}” from channels not everyone could see:\n${result.privateLinks.map((l) => `<${l}>`).join("\n")}`)
@@ -719,7 +722,7 @@ export class Dodo implements ConnectorBackend {
   }
 
   /** Answer a question for one person. `channelId` is where the answer will be shown; null means only the asker sees it. */
-  private async answerFor(guild: Guild, asker: GuildMember, question: string, channelId: string | null) {
+  private async answerFor(guild: Guild, asker: GuildMember, question: string, channelId: string | null, how: { shape?: AnswerShape; related?: string[]; explore?: boolean } = {}) {
     const askerCanView = this.viewableBy(guild, asker);
     const audience = channelId ? this.audienceCanView(guild, channelId) : null;
     const { shareable, hidden } = splitByAudience(askerCanView, audience);
@@ -739,7 +742,240 @@ export class Dodo implements ConnectorBackend {
       calendar: alone ? await this.calendarText(guild.id, [asker.id], 14) : "",
       timeZone: this.config.timezone,
       activity: alone ? this.gameContext(guild.id, asker.id) : "",
+      ...how,
     });
+  }
+
+  // ───────────────────────── ask Dodo anything ─────────────────────────
+
+  /**
+   * Any question or request in plain words: works out what kind of answer is wanted (something done, one
+   * thing found, everything related, how the commands fit together, a setting changed) and how it should
+   * read, then answers. Runs nothing itself: changes and "try it" commands come back as calls, which the
+   * Discord side puts behind a tap. `channelId` is where it'll be shown; null means only the asker sees it.
+   */
+  async askDodo(guild: Guild, member: GuildMember, text: string, channelId: string | null): Promise<AskResult> {
+    const question = text.replace(/<@!?\d+>/g, "").trim();
+    const empty: AskResult = { kind: "find", shape: "short", text: "", related: [], changes: [], tryCalls: [], privateLinks: [] };
+    if (WISHLIST_WORDS.test(question.toLowerCase().replace(/[?!.]+$/, ""))) return { ...empty, kind: "wish", text: this.wishlistText(guild.id) };
+    const ctx = this.askContext(guild, member);
+    const u = await understand(this.brain, question, { ...ctx, useAi: this.brain.remaining("fast") > 15 });
+    const base = { ...empty, kind: u.kind, shape: u.shape };
+
+    if (u.kind === "about" || (u.kind === "change" && !u.changes.length && !u.wish)) return { ...base, kind: "about", ...(await this.answerAbout(guild, member, question, u.shape)) };
+
+    if (u.kind === "change" && u.changes.length) {
+      const lines = u.changes.map((c, n) => `${n + 1}. ${changeWords(c, (id) => `<#${id}>`)}`);
+      const not = u.refused.length ? `\n\n_Left out: ${u.refused.slice(0, 3).join("; ")}._` : "";
+      const wish = u.wish ? `\n\n📝 One part needs a change to Dodo itself, so I wrote it on the wishlist: “${u.wish}”.` : "";
+      if (u.wish) this.addWish(guild.id, member.id, u.wish);
+      const plural = u.changes.length > 1 ? `these ${u.changes.length} changes` : "this change";
+      return { ...base, changes: u.changes, text: `🛠️ Here's ${plural} for you:\n${lines.join("\n")}${not}${wish}\n\nTap **Do it** and I'll make ${u.changes.length > 1 ? "them" : "it"}. Nothing changes until you do.` };
+    }
+
+    if (u.kind === "wish" || (u.kind === "change" && u.wish)) {
+      const wish = u.wish || question;
+      this.addWish(guild.id, member.id, wish);
+      const near = featuresIn(question)[0];
+      return {
+        ...base,
+        kind: "wish",
+        text: `📝 No setting does that yet, so I added it to the wishlist for Dodo's next update: “${wish.slice(0, 200)}”.${near ? `\n\nWhat you *can* change in ${near.emoji} ${near.name} today:\n${this.settingsFor(near.commands)}` : ""}\n\n_Say "my wishlist" to see everything you've asked for._`,
+      };
+    }
+
+    // find, explore, do, chat: search what's saved, shaped the way the question asks, with what's close by.
+    const explore = u.kind === "explore";
+    const result = await this.answerFor(guild, member, question, channelId, { shape: u.shape, related: u.related, explore });
+    let related = result.related;
+    // Instagram saves are private: only in answers only the asker sees.
+    const alone = channelId === null || this.humansWhoCanSee(guild, channelId) <= 1;
+    if (alone && (explore || u.related.length)) {
+      const ig = await this.saves.related(guild.id, member.id, u.topic || question, u.related, explore ? 4 : 2).catch(() => []);
+      related = [...related, ...ig];
+    }
+    return { ...base, text: result.text, related, privateLinks: result.privateLinks };
+  }
+
+  /** Questions about Dodo itself: what commands do and how they work together, grounded in the real command list. */
+  private async answerAbout(guild: Guild, member: GuildMember, question: string, shape: AnswerShape): Promise<{ text: string; tryCalls: CommandCall[] }> {
+    const t = question.toLowerCase();
+    const feats = featuresIn(question);
+    if (/\b(map|everything|all (the )?(commands|features))\b/.test(t) && /\b(connect|fit|work together|feed|interact)\b/.test(t)) return { text: mapText(), tryCalls: [] };
+    const fallback = () => ({ text: feats.length ? feats.slice(0, 2).map(featureText).join("\n\n") : mapText(), tryCalls: [] as CommandCall[] });
+    if (this.brain.remaining("fast") <= 5) return fallback();
+    try {
+      const state = await this.askState(guild, member);
+      const faqHits = findFaq(question, faq(this.channelIds(guild.id))).slice(0, 3).map((f) => `FAQ: ${f.q} ${f.a}`).join("\n");
+      const reply = await this.brain.generate({ tier: "fast", input: aboutPrompt(question, catalogText() + (faqHits ? `\n\n${faqHits}` : ""), state, shape), json: ABOUT_SCHEMA });
+      const parsed = JSON.parse(reply.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "")) as { text?: string; try?: string[] };
+      const admin = member.permissions.has(PermissionFlagsBits.ManageChannels);
+      const tryCalls = (parsed.try ?? [])
+        .map((c) => parseCommandText(c))
+        .filter((c): c is CommandCall => c !== null)
+        .map((c) => validateCall(c, { resolveChannel: (n) => this.channelByName(guild, member, n) }))
+        .flatMap((r) => (r.ok && (admin || !r.entry.admin) && !/forget|remove|undo|transfer|archive/.test(r.entry.path) ? [r.call] : []))
+        .slice(0, 3);
+      return { text: (parsed.text || fallback().text).slice(0, 1700), tryCalls };
+    } catch (err) {
+      log("about answer error", err);
+      return fallback();
+    }
+  }
+
+  /** What the AI needs to read "move weight to 8am": their check-ins, channels and life systems. */
+  private askContext(guild: Guild, member: GuildMember) {
+    const viewable = this.viewableBy(guild, member);
+    const names = this.store.channels(guild.id).filter((c) => viewable.has(c.id)).map((c) => c.name);
+    return {
+      checkins: this.routines.checkins.trackers(guild.id).map((t) => t.id),
+      channels: names,
+      systems: SYSTEMS.map((x) => x.name),
+      timeZone: this.config.timezone,
+      resolveChannel: (n: string) => this.channelByName(guild, member, n),
+    };
+  }
+
+  /** A channel this member can see, by name ("skin-track", "#skin-track", "skin track"). */
+  private channelByName(guild: Guild, member: GuildMember, name: string): string | null {
+    const want = name.toLowerCase().replace(/^#/, "").trim().replace(/\s+/g, "-");
+    const viewable = this.viewableBy(guild, member);
+    const all = [...guild.channels.cache.values()].filter((c) => "name" in c && c.permissionsFor(member)?.has(PermissionFlagsBits.ViewChannel));
+    const exact = all.find((c) => c.name.toLowerCase() === want) ?? all.find((c) => c.name.toLowerCase().replace(/[^a-z0-9-]/g, "") === want.replace(/[^a-z0-9-]/g, ""));
+    if (exact) return exact.id;
+    const partial = all.filter((c) => viewable.has(c.id) && c.name.toLowerCase().includes(want));
+    return partial.length === 1 ? partial[0]!.id : null;
+  }
+
+  /** What this person has set up, for answers about how their own Dodo works. */
+  private async askState(guild: Guild, member: GuildMember): Promise<string> {
+    const lines: string[] = [];
+    const sched = this.printAuto(guild.id)[member.id];
+    lines.push(`Paper: ${this.paper.edition(guild.id, member.id) === "daily" ? "Dodo Daily (four pages)" : "classic one sheet"}, ${sched ? `sent every ${sched}` : "not sent automatically"}.`);
+    lines.push(`Screen time: ${this.screen.isOn(guild.id, member.id) ? "on" : "off"}. Game time: ${this.games.isTracked(guild.id, member.id) ? "on" : "off"}. Instagram saves: ${this.saves.isOn(guild.id, member.id) ? "on" : "off"}.`);
+    const list = this.routines.listText(guild.id, member.id);
+    if (list) lines.push(`Check-ins:\n${list.slice(0, 900)}`);
+    return lines.join("\n");
+  }
+
+  /** The settings among some commands, as lines. */
+  private settingsFor(paths: string[]): string {
+    const rows = CATALOG.filter((e) => e.changeable && paths.includes(e.path)).map((e) => `• \`${e.path}\`: ${e.description}`);
+    return rows.length ? rows.join("\n") : "• (no settings, it just works)";
+  }
+
+  private wishes(guildId: string): Wish[] {
+    try {
+      return JSON.parse(this.store.getState(`wishes:${guildId}`) ?? "[]") as Wish[];
+    } catch {
+      return [];
+    }
+  }
+
+  private addWish(guildId: string, userId: string, text: string): void {
+    this.store.setState(`wishes:${guildId}`, JSON.stringify(addWish(this.wishes(guildId), { at: Date.now(), user: userId, text: text.slice(0, 300) })));
+  }
+
+  private wishlistText(guildId: string): string {
+    const list = this.wishes(guildId);
+    if (!list.length) return "📝 The wishlist is empty. Ask me to change something no setting covers and I'll write it down here for the next update.";
+    return `📝 **Wishlist for Dodo's next update** (${list.length})\n${list.slice(-15).reverse().map((w) => `• ${w.text} _(${discordTime(w.at, "f")})_`).join("\n")}`.slice(0, 1990);
+  }
+
+  /** How an answer looks in Discord: the text, what's closely related, and buttons for changes or commands to try. */
+  private askCard(guild: Guild, member: GuildMember, r: AskResult, key: string): { content: string; components: ActionRowBuilder<ButtonBuilder>[] } {
+    let content = r.text;
+    content += relatedBlock(r.related, 1990 - content.length);
+    const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+    const id = `${key}-${Date.now().toString(36)}`;
+    if (r.changes.length) {
+      this.store.setState(`dd-chg:${id}`, JSON.stringify({ user: member.id, guild: guild.id, calls: r.changes }));
+      rows.push(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder().setCustomId(`dd:chg:${id}`).setLabel(r.changes.length > 1 ? `Do all ${r.changes.length}` : "Do it").setEmoji("✅").setStyle(ButtonStyle.Success),
+          new ButtonBuilder().setCustomId(`dd:chgx:${id}`).setLabel("Cancel").setStyle(ButtonStyle.Secondary),
+        ),
+      );
+    }
+    if (r.tryCalls.length) {
+      this.store.setState(`dd-try:${id}`, JSON.stringify({ user: member.id, guild: guild.id, calls: r.tryCalls }));
+      rows.push(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          r.tryCalls.map((c, n) =>
+            new ButtonBuilder()
+              .setCustomId(`dd:try:${id}:${n}`)
+              .setLabel(describeCall(c).slice(0, 80))
+              .setEmoji("▶️")
+              .setStyle(ButtonStyle.Primary),
+          ),
+        ),
+      );
+    }
+    if (r.kind === "about" && !content.startsWith("**🧭 How Dodo")) {
+      rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`dd:map:${guild.id}`).setLabel("How it all connects").setEmoji("🧭").setStyle(ButtonStyle.Secondary)));
+    }
+    return { content: content.slice(0, 1990) || "🤔 I'm not sure what you mean. Try saying it another way, or type `/dodo` for every feature as a button.", components: rows };
+  }
+
+  /**
+   * Run calls for a person with nobody watching a reply (a connected assistant, or anything else that isn't
+   * a tap). Each is checked against the real commands and the person's permissions first. One line back per call.
+   */
+  async applyCalls(guild: Guild, member: GuildMember, calls: CommandCall[], opts: { onlyChangeable?: boolean } = {}): Promise<string[]> {
+    const out: string[] = [];
+    for (const raw of calls.slice(0, 8)) {
+      const checked = validateCall(raw, { onlyChangeable: opts.onlyChangeable ?? true, resolveChannel: (n) => this.channelByName(guild, member, n) });
+      if (!checked.ok) {
+        out.push(`✖ ${checked.why}`);
+        continue;
+      }
+      const call = checked.call;
+      const legacy = legacyName({ ...call, hasQuestion: Boolean(call.options?.question) });
+      const need = permissionFor(legacy);
+      if (need && !member.permissions.has(PermissionFlagsBits[need])) {
+        out.push(`✖ ${describeCall(call)} is for people who can ${need === "ManageRoles" ? "manage roles" : "manage channels"}`);
+        continue;
+      }
+      const run = collectCommand(guild, member, legacy, optionsFor(call, guild));
+      try {
+        await this.runCommand(run.interaction);
+        out.push(`✔ ${describeCall(call)}: ${run.done() || "done"}`);
+      } catch (err) {
+        out.push(err instanceof NeedsTap ? `✋ ${describeCall(call)} opens a form, so it needs a tap in Discord` : `✖ ${describeCall(call)}: ${this.friendlyError(err)}`);
+      }
+    }
+    return out;
+  }
+
+  /** "Do all" on a change card: every change, each with its own private reply, then a one-line summary. */
+  private async runChanges(i: ButtonInteraction, guild: Guild, calls: CommandCall[]): Promise<void> {
+    const member = await guild.members.fetch(i.user.id).catch(() => null);
+    if (!member) return void i.reply({ content: "You'll need to be in the server for this.", ephemeral: true });
+    await i.deferReply({ ephemeral: true });
+    const done: string[] = [];
+    for (const raw of calls) {
+      const checked = validateCall(raw, { onlyChangeable: true, resolveChannel: (n) => this.channelByName(guild, member, n) });
+      if (!checked.ok) {
+        done.push(`✖ ${checked.why}`);
+        continue;
+      }
+      const call = checked.call;
+      const legacy = legacyName(call);
+      const need = permissionFor(legacy);
+      if (need && !member.permissions.has(PermissionFlagsBits[need])) {
+        done.push(`✖ ${changeWords(call)}: that one is for server admins`);
+        continue;
+      }
+      try {
+        await this.runCommand(followUpCommand(i, guild, member, legacy, optionsFor(call, guild)));
+        done.push(`✔ ${changeWords(call, (id) => `<#${id}>`)}`);
+      } catch (err) {
+        if (err instanceof NeedsTap) done.push(`✋ ${changeWords(call)}: this one opens a form, so type \`${describeCall(call)}\``);
+        else done.push(`✖ ${changeWords(call)}: ${this.friendlyError(err)}`);
+      }
+    }
+    await i.editReply(`🛠️ **Done**\n${done.join("\n")}\n\n_Changed your mind? Just tell me, like "put it back to 7am"._`.slice(0, 1990)).catch(() => {});
+    await i.message.edit({ components: [] }).catch(() => {});
   }
 
   // ───────────────────────── privacy helpers ─────────────────────────
@@ -1099,6 +1335,11 @@ export class Dodo implements ConnectorBackend {
   /** What plain words ask for: free rules first, then one quick AI look if the words sound like an order. */
   private async intentFor(guild: Guild, text: string): Promise<CommandCall | null> {
     const ctx = { checkins: this.routines.checkins.trackers(guild.id).flatMap((t) => [t.id, t.name.toLowerCase()]) };
+    // Questions about how Dodo works, and several changes in one breath, go to askDodo whole:
+    // "how does the recap use my check-ins" shouldn't post a recap, and "paper in the morning and weight at 8am" is two changes.
+    const guess = guessKind(text);
+    if (guess.kind === "about" && guess.sure) return null;
+    if (guess.kind === "change" && featuresIn(text).length >= 2 && /\b(and|also|then|plus)\b|[,;]/.test(text)) return null;
     const local = matchIntent(text, ctx);
     if (local) return local;
     if (!looksLikeCommand(text)) return null;
@@ -1111,7 +1352,10 @@ export class Dodo implements ConnectorBackend {
   /** A "how do I…" question runs as help only when the FAQ has an answer; otherwise it's a question for search. */
   private helpHasAnswer(guild: Guild, call: CommandCall): boolean {
     const q = call.options?.question;
-    return typeof q !== "string" || findFaq(q, faq(this.channelIds(guild.id))).length > 0;
+    if (typeof q !== "string") return true;
+    // "how do my check-ins and the paper work together" wants a real answer about Dodo, not the nearest FAQ line.
+    if (guessKind(q).kind === "about") return false;
+    return findFaq(q, faq(this.channelIds(guild.id))).length > 0;
   }
 
   /**
@@ -1175,8 +1419,8 @@ export class Dodo implements ConnectorBackend {
     if (call && this.helpHasAnswer(guild, call)) return this.runCall(i, guild, call);
     if (!member) return void i.reply({ content: "You'll need to be in the server for this.", ephemeral: true });
     await i.deferReply({ ephemeral: true });
-    const result = await this.answerFor(guild, member, say, null);
-    await i.editReply(result.text.slice(0, 1990));
+    const result = await this.askDodo(guild, member, say, null);
+    await i.editReply(this.askCard(guild, member, result, `i${i.id}`));
   }
 
   private async onDodoButton(i: ButtonInteraction): Promise<void> {
@@ -1186,6 +1430,29 @@ export class Dodo implements ConnectorBackend {
       const guild = this.client.guilds.cache.get(gid ?? "") ?? i.guild;
       if (!item || !guild) return void i.reply({ content: "That button is out of date. Type `/dodo` for a fresh one.", ephemeral: true });
       return this.runCall(i, guild, item.call);
+    }
+    if (kind === "map") return void i.reply({ content: mapText(), ephemeral: true });
+    if (kind === "chgx") {
+      const raw = this.store.getState(`dd-chg:${key}`);
+      const saved = raw ? (JSON.parse(raw) as { user: string }) : null;
+      if (saved && saved.user !== i.user.id) return void i.reply({ content: "That card is for whoever asked.", ephemeral: true });
+      this.store.setState(`dd-chg:${key}`, "");
+      return void i.update({ content: `${i.message.content}\n\n_Cancelled. Nothing changed._`.slice(0, 1990), components: [] });
+    }
+    if (kind === "chg" || kind === "try") {
+      const raw = this.store.getState(`dd-${kind}:${key}`);
+      if (!raw) return void i.reply({ content: "That card is out of date. Just ask me again.", ephemeral: true });
+      const saved = JSON.parse(raw) as { user: string; guild: string; calls: CommandCall[] };
+      if (saved.user !== i.user.id) return void i.reply({ content: "That card is for whoever asked. Tell me in your own words and I'll make you one.", ephemeral: true });
+      const guild = this.client.guilds.cache.get(saved.guild);
+      if (!guild) return void i.reply({ content: "I can't find that server anymore.", ephemeral: true });
+      if (kind === "chg") {
+        this.store.setState(`dd-chg:${key}`, "");
+        return this.runChanges(i, guild, saved.calls);
+      }
+      const call = saved.calls[Number(gid ?? 0)];
+      if (!call) return void i.reply({ content: "That button is out of date.", ephemeral: true });
+      return this.runCall(i, guild, call);
     }
     if (kind === "run") {
       const raw = this.store.getState(`dd-run:${key}`);
@@ -4804,9 +5071,10 @@ export class Dodo implements ConnectorBackend {
         if (!q) return show("ask");
         await i.deferReply({ ephemeral: true });
         try {
-          const result = await this.answerFor(guild, member, q, null);
+          const result = await this.askDodo(guild, member, q, null);
           const extra = result.privateLinks.length ? `\n\n🔒 More matches:\n${result.privateLinks.map((l) => `<${l}>`).join("\n")}` : "";
-          await i.editReply(`🔎 **${q.slice(0, 200)}**\n\n${result.text}${extra}\n\n_That's it: ask like this any time in #ask, by DM, or by @mentioning me. Scroll up to carry on with the guide._`.slice(0, 1990));
+          const card = this.askCard(guild, member, { ...result, text: `🔎 **${q.slice(0, 200)}**\n\n${result.text}${extra}` }, `g${i.id}`);
+          await i.editReply({ ...card, content: `${card.content}\n\n_That's it: ask like this any time in #ask, by DM, or by @mentioning me. Scroll up to carry on with the guide._`.slice(0, 1990) });
         } catch (err) {
           await i.editReply(this.friendlyError(err));
         }
