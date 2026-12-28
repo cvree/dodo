@@ -479,6 +479,9 @@ export interface CheckinUser {
 }
 
 export class CheckinStore {
+  /** Called when a log or schedule changes, so the week board's dots stay current. */
+  onChange: ((guildId: string) => void) | null = null;
+
   constructor(private db: DatabaseSync) {
     db.exec(SCHEMA);
   }
@@ -521,14 +524,17 @@ export class CheckinStore {
          ON CONFLICT(guild_id, user_id, tracker_id) DO UPDATE SET enabled = excluded.enabled`,
       )
       .run(guildId, userId, tr.id, on ? 1 : 0, tr.at, tr.privateByDefault ? 1 : 0, today);
+    this.onChange?.(guildId);
   }
 
   setAskAt(guildId: string, userId: string, trackerId: string, at: string): void {
     this.db.prepare("UPDATE checkin_users SET ask_at = ? WHERE guild_id = ? AND user_id = ? AND tracker_id = ?").run(at, guildId, userId, trackerId);
+    this.onChange?.(guildId);
   }
 
   setPrivate(guildId: string, userId: string, trackerId: string, priv: boolean): void {
     this.db.prepare("UPDATE checkin_users SET private = ? WHERE guild_id = ? AND user_id = ? AND tracker_id = ?").run(priv ? 1 : 0, guildId, userId, trackerId);
+    this.onChange?.(guildId);
   }
 
   user(guildId: string, userId: string, trackerId: string): CheckinUser | null {
@@ -553,6 +559,7 @@ export class CheckinStore {
     const r = this.db
       .prepare("INSERT INTO checkin_logs (guild_id, user_id, tracker_id, day, value, text, unit, taken_at, logged_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(row.guild_id, row.user_id, row.tracker_id, row.day, row.value, row.text, row.unit, row.taken_at, row.logged_at, row.source);
+    this.onChange?.(row.guild_id);
     return { ...row, id: Number(r.lastInsertRowid) };
   }
 

@@ -45,6 +45,8 @@ import { CATALOG, catalogText, changeWords, featureText, featuresIn, mapText, pa
 import { renderList } from "./lists.js";
 import { askModal, billChecklist, guideFor, guidePath, listLines, localTime, nextDaily, nextMonthly, parseBills, parseBirthdayLines, parseTime, renderWalkthrough, timeLabel, type Ask } from "./life/guides.js";
 import { weeklyReview } from "./review.js";
+import { WeekBoard } from "./weekboard.js";
+import { TIDY_HOUR } from "./tidy.js";
 import { RECAP_CHANNEL, checkinLine, composeRecap, recapWindow, screenCallouts } from "./recap.js";
 import { perDay } from "./checkins.js";
 import {
@@ -208,7 +210,24 @@ export class Dodo implements ConnectorBackend {
       routines: this.routines,
       undo: (guild) => this.undoLayout(guild),
     });
+    this.week = new WeekBoard(() => this.client, store, this.routines.checkins, {
+      timezone: config.timezone,
+      review: { weekday: config.reviewDay, hour: config.reviewHour },
+      tidy: { weekday: 0, hour: TIDY_HOUR },
+      calendarEvents: (g, u, from, to) => this.calendarEvents(g, u, from, to),
+      hasCalendar: (g, u) => Boolean(this.calendar && store.calendarFor(g, u)),
+      formSubs: (g) => this.formSubs(g),
+      tidyAuto: (g) => this.steward.autoOn(g),
+      recapPeople: (guild) => this.recapPeople(guild),
+      nearChannel: (g) => this.namedChannel(g, "today", "weekly-recap", "weekly-review"),
+    });
+    // Anything with a day changes → the board repaints a few seconds later.
+    store.onDayChange = (g) => this.week.touch(g);
+    this.routines.checkins.onChange = (g) => this.week.touch(g);
   }
+
+  /** The live Monday-to-Sunday board in #this-week. */
+  readonly week: WeekBoard;
 
   /** The weekly tidy, new-channel checks, archive weeding and /transfer. */
   readonly steward: Steward;
@@ -321,6 +340,7 @@ export class Dodo implements ConnectorBackend {
     setInterval(() => this.routines.tick().catch((e) => log("check-in error", e)), 60_000);
     setInterval(() => this.steward.tick().catch((e) => log("tidy error", e)), 60_000);
     setInterval(() => this.saves.tick().catch((e) => log("saves library error", e)), 60_000);
+    setInterval(() => this.week.tick().catch((e) => log("week board error", e)), 60_000);
     this.games.closeStale(); // sessions cut off while the bot was offline end where they were last seen
     void this.announceUpdate().catch((e) => log("update notice error", e));
     void this.runBacklog();
@@ -429,6 +449,8 @@ export class Dodo implements ConnectorBackend {
   private async onMessage(m: Message): Promise<void> {
     if (!this.isHuman(m) || m.system) return;
     if (!m.guild) return this.onDirectMessage(m);
+    // A plan typed into #this-week goes on the board.
+    if (await this.week.onMessage(m)) return;
 
     if (this.store.channelMode(m.channelId) === null && isStorable(m.channel as GuildBasedChannel)) {
       const ch = m.channel as GuildBasedChannel;
@@ -1189,6 +1211,12 @@ export class Dodo implements ConnectorBackend {
   // ───────────────────────── slash commands + buttons ─────────────────────────
 
   private async onInteraction(i: Interaction): Promise<void> {
+    if (((i.isButton() || i.isStringSelectMenu()) && i.customId.startsWith("wk:")) || (i.isModalSubmit() && i.customId.startsWith("wkm:"))) {
+      return this.week.onInteraction(i).catch(async (err) => {
+        log("week board button error", err);
+        if (!i.replied && !i.deferred) await i.reply({ content: this.friendlyError(err), ephemeral: true }).catch(() => {});
+      });
+    }
     if (i.isAutocomplete()) return i.commandName === "checkin" && i.options.getSubcommandGroup(false) !== "life" ? this.routines.onAutocomplete(i) : this.onAutocomplete(i);
     if (((i.isButton() || i.isStringSelectMenu()) && i.customId.startsWith("ck:")) || (i.isModalSubmit() && i.customId.startsWith("ckm:"))) {
       return (i.isButton() ? this.routines.onButton(i) : i.isStringSelectMenu() ? this.routines.onSelect(i) : this.routines.onModal(i as ModalSubmitInteraction)).catch(async (err) => {
@@ -1268,6 +1296,7 @@ export class Dodo implements ConnectorBackend {
         try {
           const link = await this.calendar.addEvent(calendarId, { ...ev, summary: ev.title, description: `From Discord: ${jumpLink(row.guild_id, row.channel_id, row.id)}` });
           await i.update({ content: `${i.message.content}\n📅 Added — [open in Calendar](<${link}>)`, components: [] });
+          this.week.calendarChanged(row.guild_id);
         } catch (err) {
           await i.reply({ content: (err as Error).message, ephemeral: true });
         }
@@ -1627,6 +1656,21 @@ export class Dodo implements ConnectorBackend {
       }
       case "calendar": {
         const sub = i.options.getSubcommand();
+        if (sub === "board") {
+          const where = i.options.getChannel("channel");
+          const member = await guild.members.fetch(i.user.id);
+          if (where && !member.permissions.has(PermissionFlagsBits.ManageChannels)) return void i.reply({ content: "Moving the board needs Manage Channels.", ephemeral: true });
+          await i.deferReply({ ephemeral: true });
+          const target = where ? (guild.channels.cache.get(where.id) as TextChannel | undefined) : undefined;
+          const ch = await this.week.setUp(guild, target?.type === ChannelType.GuildText ? target : undefined);
+          await i.editReply(ch ? `📅 Your live week is in <#${ch.id}>. It updates by itself. Type a plan there, like **dentist thu 3pm**, and it goes on the board.` : "I couldn't make the channel (I need Manage Channels).");
+          return;
+        }
+        if (sub === "week") {
+          await i.deferReply({ ephemeral: Boolean(i.guildId) });
+          await i.editReply(await this.week.personal(guild, i.user.id, 0));
+          return;
+        }
         if (!this.calendar) {
           return void i.reply({ content: "Google Calendar isn't set up on the server yet. See docs/SETUP.md, step 5.", ephemeral: true });
         }
@@ -1644,10 +1688,6 @@ export class Dodo implements ConnectorBackend {
         } else if (sub === "disconnect") {
           this.store.setCalendar(guild.id, i.user.id, "", null);
           await i.reply({ content: "Disconnected. I won't read or add to your calendar.", ephemeral: true });
-        } else {
-          await i.deferReply({ ephemeral: true });
-          const text = await this.calendarText(guild.id, [i.user.id], 7);
-          await i.editReply(text || "Nothing on your calendar this week (or it isn't connected).");
         }
         return;
       }
